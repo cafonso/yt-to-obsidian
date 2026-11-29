@@ -252,7 +252,7 @@ class EntidadesWriter:
                 f"**Tipo:** {obra.tipo}  \n"
                 f"**Autor(es):** {autores_str}\n\n"
                 f"{contexto_str}"
-                "### 📹 Mencionado nos Vídeos:\n"
+                "### 📹 Mencionada nos Vídeos:\n"
                 f"- {video_link}\n"
             )
             self.core._escrever_atomico(caminho, conteudo)
@@ -263,7 +263,7 @@ class EntidadesWriter:
             )
             if video_link:
                 conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                    conteudo_atual, "### 📹 Mencionado nos Vídeos:", video_link
+                    conteudo_atual, "### 📹 Mencionada nos Vídeos:", video_link
                 )
             self.core._escrever_atomico(caminho, conteudo_atual)
 
@@ -332,7 +332,7 @@ class EntidadesWriter:
                 f"**Subtipo:** {subtipo}  \n"
                 f"**Fabricante/Autor:** {fabricante_link if fabricante else 'Desconhecido'}\n\n"
                 f"{descricao_str}"
-                "### 📹 Mencionado nos Vídeos:\n"
+                "### 📹 Mencionado/a nos Vídeos:\n"
                 f"- {video_link}\n"
             )
             self.core._escrever_atomico(caminho, conteudo)
@@ -340,7 +340,7 @@ class EntidadesWriter:
             conteudo_atual = caminho.read_text(encoding="utf-8")
             if video_link:
                 conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                    conteudo_atual, "### 📹 Mencionada nos Vídeos:", video_link
+                    conteudo_atual, "### 📹 Mencionado/a nos Vídeos:", video_link
                 )
             self.core._escrever_atomico(caminho, conteudo_atual)
 

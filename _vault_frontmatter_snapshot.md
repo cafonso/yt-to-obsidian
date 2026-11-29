@@ -55,11 +55,11 @@ tags:
 # {obra.titulo}
 
 **Tipo:** {obra.tipo}  
-**Autor(es):** {autores_str}
+**Autor(es):** {autores_str}            # "Não especificado" se vazio
 
 > {obra.contexto}
 
-### 📹 Mencionado nos Vídeos:
+### 📹 Mencionada nos Vídeos:
 - {video_link}
 ```
 
@@ -83,18 +83,18 @@ tags:
 ---
 tipo: artefacto
 subtipo: {subtipo}
-fabricante: "[[Fabricante]]"
+fabricante: "[[Fabricante]]"            # ou `fabricante:` (vazio) se desconhecido
 tags:
   - artefacto/{subtipo}
 ---
 # {artefacto.nome}
 
 **Subtipo:** {subtipo}  
-**Fabricante/Autor:** [[Fabricante]]
+**Fabricante/Autor:** [[Fabricante]]    # ou "Desconhecido" se não houver
 
-> {artefacto.descricao}
+> {artefacto.descricao}                 # bloco omitido se vazio
 
-### 📹 Mencionado nos Vídeos:
+### 📹 Mencionado/a nos Vídeos:
 - {video_link}
 ```
 

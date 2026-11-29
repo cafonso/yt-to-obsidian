@@ -111,7 +111,7 @@ class ConferenciasWriter:
             f'timestamp_fim: "{_escapar_yaml_str(sessao.timestamp_fim)}"\n'
             f'url_palestra: "{_escapar_yaml_str(deep_link)}"\n'
             f'data_publicacao: "{_escapar_yaml_str(dados_video.get("data"))}"\n'
-            f'data_leitura: "{_escapar_yaml_str(data_leitura)}"\n'
+            f'data_leitura: "{_escapar_yaml_str(data_leitura_final)}"\n'
             "tags:\n"
             "  - video/palestra\n"
             f"  - conferencia/{_escapar_yaml_str(tag_conf)}\n"
