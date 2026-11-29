@@ -7,6 +7,7 @@ import argparse
 from pathlib import Path
 from typing import Optional
 from cache_local import CacheLocalLLM
+from lote_processamento import EstatisticasLote, executar_lote_videos
 
 
 # Garante suporte a UTF-8 no terminal Windows para emojis e acentos
@@ -21,9 +22,8 @@ import config
 from utils import configurar_logging
 from regras import deve_saltar
 from extrator import YouTubeExtractor, extrair_id_youtube
-from analyzer import VideoAnalyzer
-from vault_writer import ObsidianVaultWriter
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
+from vault_writer import ObsidianVaultWriter
 
 logger = configurar_logging()
 DEFAULT_VAULT_PATH = config.DEFAULT_VAULT_PATH
@@ -67,6 +67,7 @@ def _obter_vault_de_writer(writer: ObsidianVaultWriter) -> Optional[Path]:
             return Path(valor)
     return None
 
+
 def _criar_cache_local(
     vault_path: Optional[str | Path] = None,
     sem_cache: bool = False,
@@ -78,7 +79,7 @@ def _criar_cache_local(
         ativo=ativo,
         apenas_leitura=so_cache and not sem_cache,
     )
-    
+
 
 def processar_um_video(
     url: str,
@@ -326,23 +327,36 @@ def processar_ficheiro_lista(
         print("ℹ️ Nenhum URL válido encontrado para processar.")
         return
 
-    sucessos = 0
-    for idx, (url, data_leitura) in enumerate(entradas, 1):
-        print(f"\n[{idx}/{total}]")
-        if processar_um_video(
-            url,
+    datas_por_url = {url: dt for url, dt in entradas}
+    stats = EstatisticasLote(total_validos=total)
+
+    executar_lote_videos(
+        urls_validos=[url for url, _ in entradas],
+        forcar=forcar,
+        vault_path=vault_path,
+        stats=stats,
+        processar_fn=lambda url_item, forcar_item: processar_um_video(
+            url_item,
             extrator,
             analyzer,
             writer,
-            forcar=forcar,
-            data_leitura=data_leitura,
+            forcar=forcar_item,
+            data_leitura=datas_por_url[url_item],
             modo_conferencia=modo_conferencia,
             vault_path=vault_path,
-        ):
-            sucessos += 1
+        ),
+        extrair_id_fn=extrair_id_youtube,
+        resolver_hist_fn=_resolver_caminho_historico,
+        carregar_hist_fn=carregar_historico,
+        estado_pipeline=getattr(analyzer, "estado_pipeline", None),
+        on_inicio_item=lambda idx, tot, _url: print(f"\n[{idx}/{tot}]"),
+    )
 
     print("\n=======================================================")
-    print(f"🏁 Processamento Concluído: {sucessos}/{total} vídeos integrados com sucesso!")
+    print(
+        f"🏁 Processamento Concluído: {stats.novos_integrados}/{total} vídeos integrados com sucesso "
+        f"({stats.ja_existentes} ignorados, {stats.falhas} com falha)!"
+    )
     print("=======================================================\n")
 
 
@@ -384,6 +398,7 @@ def mostrar_config_canonicalizacao(vault_path: Optional[str | Path] = None) -> N
         estado = f"existe ({p.stat().st_size} bytes)" if p.exists() else "não existe"
         print(f"   {rotulo}: {estado}")
 
+
 def mostrar_estatisticas_cache(cache: CacheLocalLLM) -> None:
     qtd, total_bytes = cache.estatisticas()
     estado = "desativado" if not cache.ativo else ("apenas leitura" if cache.apenas_leitura else "ativo")
@@ -406,6 +421,7 @@ def limpar_cache_local(cache: CacheLocalLLM, confirmar: bool = True) -> None:
             return
     removidos = cache.limpar()
     print(f"✓ Cache limpo ({removidos} ficheiro(s) removido(s)).")
+
 
 def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = False) -> None:
     global logger
@@ -490,6 +506,7 @@ def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = F
         else:
             print("Opção inválida.")
 
+
 def main() -> None:
     global logger
     parser = argparse.ArgumentParser(description="Extrai conhecimento de vídeos do YouTube diretamente para o Obsidian.")
@@ -514,7 +531,6 @@ def main() -> None:
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=args.vault, cache=cache)
     writer = ObsidianVaultWriter(args.vault)
-
 
     modo_conf = "split" if args.split else ("unico" if args.unico else None)
 

@@ -1,6 +1,4 @@
 import io
-import os
-import sys
 import datetime
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -11,6 +9,7 @@ import config
 from extrator import YouTubeExtractor, extrair_id_youtube
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
 from vault_writer import ObsidianVaultWriter
+from lote_processamento import executar_lote_com_resumo
 from main import processar_um_video, carregar_historico, _resolver_caminho_historico
 
 st.set_page_config(
@@ -106,7 +105,7 @@ with tab_processar:
         height=140,
         placeholder="https://www.youtube.com/watch?v=...\nhttps://youtu.be/...",
     )
-  
+
     col_btn, _ = st.columns([1, 3])
     with col_btn:
         iniciar = st.button("🚀 Iniciar Extração", type="primary", use_container_width=True)
@@ -121,7 +120,6 @@ with tab_processar:
                 url_puro = l_limpa.split()[0]
                 linhas_raw.append(url_puro)
 
-# ----    
         if not linhas_raw:
             st.warning("Introduza pelo menos um URL do YouTube válido.")
         else:
@@ -144,48 +142,54 @@ with tab_processar:
                 writer = ObsidianVaultWriter(vault_path, validar_links=validar_links)
 
                 stream_logs = StreamlitLogStream(log_area)
-                sucessos = 0
-                avisos_detalhes = []
-                with redirect_stdout(stream_logs):     # ← NOVO (substitui try/finally + sys.stdout)
-                    total = len(urls_validos)
-                    for idx, url in enumerate(urls_validos, 1):
-                        status_box.info(f"A processar [{idx}/{total}]: `{url}`")
-                        ok = processar_um_video(
-                            url=url,
-                            extrator=extrator,
-                            analyzer=analyzer,
-                            writer=writer,
-                            forcar=forcar,
-                            data_leitura=data_leitura.isoformat(),
-                            modo_conferencia=modo_conferencia,
-                            vault_path=vault_path,
-                        )
-                        vid_id = extrair_id_youtube(url)
-                        estado_vid = analyzer.estado_pipeline.carregar({"id": vid_id}) if hasattr(analyzer, "estado_pipeline") and vid_id else None
+                data_leitura_iso = data_leitura.isoformat()
 
-                        if ok:
-                            sucessos += 1
-                            if estado_vid and getattr(estado_vid, "degradado", False):
-                                avisos_detalhes.append(f"⚡ `{url}`: Integrado com consolidação local (degradado).")
-                        else:
-                            msg_erro = getattr(estado_vid, "erro_ultimo_passo", None) if estado_vid else None
-                            if msg_erro:
-                                avisos_detalhes.append(f"❌ `{url}`: {msg_erro}")
-                            else:
-                                avisos_detalhes.append(f"❌ `{url}`: Falha no processamento.")
+                def _correr_item(url_item: str, forcar_item: bool) -> bool:
+                    return processar_um_video(
+                        url=url_item,
+                        extrator=extrator,
+                        analyzer=analyzer,
+                        writer=writer,
+                        forcar=forcar_item,
+                        data_leitura=data_leitura_iso,
+                        modo_conferencia=modo_conferencia,
+                        vault_path=vault_path,
+                    )
 
-                        barra.progress(idx / total, text=f"Concluído {idx}/{total} vídeos")
+                with redirect_stdout(stream_logs):
+                    resumo = executar_lote_com_resumo(
+                        urls_validos=urls_validos,
+                        forcar=forcar,
+                        vault_path=vault_path,
+                        processar_fn=_correr_item,
+                        extrair_id_fn=extrair_id_youtube,
+                        resolver_hist_fn=_resolver_caminho_historico,
+                        carregar_hist_fn=carregar_historico,
+                        estado_pipeline=getattr(analyzer, "estado_pipeline", None),
+                        on_inicio_item=lambda idx, total, u: status_box.info(
+                            f"A processar [{idx}/{total}]: `{u}`"
+                        ),
+                        on_fim_item=lambda idx, total, _item: barra.progress(
+                            idx / total, text=f"Concluído {idx}/{total} vídeos"
+                        ),
+                    )
 
-                if sucessos == len(urls_validos) and not avisos_detalhes:
-                    status_box.success(f"🎉 Concluído! {sucessos}/{len(urls_validos)} vídeos integrados no Obsidian.")
-                elif sucessos == len(urls_validos):
-                    status_box.success(f"🎉 Concluído com notas informativas! {sucessos}/{len(urls_validos)} vídeos integrados.")
-                    for av in avisos_detalhes:
-                        st.warning(av)
+                stats = resumo.stats
+                resumo_stats = resumo.resumo_texto
+
+                if stats.falhas == 0 and not resumo.avisos_detalhes:
+                    status_box.success(
+                        f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeos integrados no Obsidian.\n\n{resumo_stats}"
+                    )
+                elif stats.falhas == 0:
+                    status_box.success(f"🎉 Concluído! {resumo_stats}")
                 else:
-                    status_box.warning(f"⚠️ Terminado com avisos: {sucessos}/{len(urls_validos)} vídeos processados.")
-                    for av in avisos_detalhes:
-                        st.error(av)
+                    status_box.warning(f"⚠️ Terminado com falhas. {resumo_stats}")
+
+                for av in resumo.avisos_detalhes:
+                    st.info(av)
+                for err in resumo.erros_detalhes:
+                    st.error(err)
 
 
 # ------------------------------------------------------------------------------
