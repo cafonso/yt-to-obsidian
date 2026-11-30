@@ -63,7 +63,7 @@ class YouTubeExtractor:
 
             return {
                 "id": info.get("id"),
-                "titulo": info.get("title", "Sem título"),
+                "titulo": info.get("title", "Vídeo sem título"),
                 "canal": info.get("uploader") or info.get("channel", "Desconhecido"),
                 "canal_id": info.get("channel_id") or info.get("uploader_id", ""),
                 "canal_url": info.get('uploader_url') or info.get('channel_url'),

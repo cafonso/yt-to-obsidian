@@ -351,11 +351,15 @@ def processar_ficheiro_lista(
         estado_pipeline=getattr(analyzer, "estado_pipeline", None),
         on_inicio_item=lambda idx, tot, _url: print(f"\n[{idx}/{tot}]"),
     )
-
+    
+    termo_video = "vídeo integrado" if stats.novos_integrados == 1 else "vídeos integrados"
+    termo_ignorado = "ignorado" if stats.ja_existentes == 1 else "ignorados"
+    termo_falha = "com falha" if stats.falhas == 1 else "com falhas"
+    
     print("\n=======================================================")
     print(
-        f"🏁 Processamento Concluído: {stats.novos_integrados}/{total} vídeos integrados com sucesso "
-        f"({stats.ja_existentes} ignorados, {stats.falhas} com falha)!"
+        f"🏁 Processamento Concluído: {stats.novos_integrados}/{total} {termo_video} com sucesso "
+        f"({stats.ja_existentes} {termo_ignorado}, {stats.falhas} {termo_falha})!"
     )
     print("=======================================================\n")
 
@@ -365,11 +369,11 @@ def mostrar_revisao_canonicalizacao(vault_path: Optional[str | Path] = None) -> 
     _, _, revisao_path = _resolver_caminhos_canonicalizacao(vault_path)
     caminho = Path(revisao_path)
     if not caminho.exists():
-        print("\n✓ Não há pares para revisão (revisao.md não existe ou está vazio).")
+        print("\n✓ Não há pares para revisão (o ficheiro revisao.md não existe ou está vazio).")
         return
     conteudo = caminho.read_text(encoding="utf-8").strip()
     if not conteudo:
-        print("\n✓ revisao.md está vazio — nada para rever.")
+        print("\n✓ O ficheiro revisao.md está vazio — nada para rever.")
         return
     print(f"\n📋 {caminho.resolve()}\n")
     print(conteudo)
@@ -412,10 +416,10 @@ def mostrar_estatisticas_cache(cache: CacheLocalLLM) -> None:
 def limpar_cache_local(cache: CacheLocalLLM, confirmar: bool = True) -> None:
     qtd, _ = cache.estatisticas()
     if qtd == 0:
-        print("\n✓ O cache local já está vazio.")
+        print("\n✓ a cache local já está vazia.")
         return
     if confirmar:
-        resp = input(f"\nRemover {qtd} entrada(s) do cache em '{cache.cache_dir}'? [s/N]: ").strip().lower()
+        resp = input(f"\nRemover {qtd} entrada(s) da cache em '{cache.cache_dir}'? [s/N]: ").strip().lower()
         if resp not in ("s", "sim"):
             print("Operação cancelada.")
             return
@@ -516,9 +520,9 @@ def main() -> None:
     parser.add_argument("--forcar", "-f", action="store_true", help="Forçar reprocessamento mesmo se já estiver no histórico")
     parser.add_argument("--split", action="store_true", help="Forçar modo conferência (dividir em notas por palestra)")
     parser.add_argument("--unico", action="store_true", help="Forçar nota única consolidada mesmo se for vídeo longo")
-    parser.add_argument("--sem-cache", action="store_true", help="Desativa o cache local de respostas LLM")
-    parser.add_argument("--so-cache", action="store_true", help="Lê apenas do cache local sem gravar novas entradas")
-    parser.add_argument("--limpar-cache", action="store_true", help="Limpa o cache local do cofre antes de executar")
+    parser.add_argument("--sem-cache", action="store_true", help="Desativa a cache local de respostas LLM")
+    parser.add_argument("--so-cache", action="store_true", help="Lê apenas da cache local sem gravar novas entradas")
+    parser.add_argument("--limpar-cache", action="store_true", help="Limpa a cache local do cofre antes de executar")
     args = parser.parse_args()
 
     if args.vault:

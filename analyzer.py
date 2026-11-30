@@ -54,7 +54,7 @@ INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
 1. Resumo Executivo / Síntese: Sintetiza em português os tópicos e conclusões essenciais (2 a 3 parágrafos ou resumo coeso do segmento).
 2. Takeaways Principais: Lista de pontos-chave práticos e de alto valor.
 3. Métricas, Números & Dados Quantitativos: Extrai todos os dados concretos citados (ex: percentagens de ganho de eficiência, benchmarks, números financeiros como receitas/burn, contagens de tokens, custos por tarefa, multiplicadores).
-4. Tensões, Riscos & Mitos Desmontados: Identifica os pontos de atrito, mitos desmistificados pelos oradores, limitações técnicas dos modelos, riscos de infraestrutura ou pontos de ceticismo qualificado.
+4. Tensões, Riscos & Mitos Desmontados: Identifica os pontos de atrito, mitos desmistificados pelos oradores, limitações técnicas dos modelos, riscos de infraestrutura ou pontos de ceticismo fundamentado.
 5. Agenda & Previsões Futuras: Datas de lançamentos, IPOs, conferências, janelas de publicação ou cronogramas esperados para as próximas semanas/meses.
 6. Links, Papers & Recursos Externos: Lista de URLs reais, referências a papers no Arxiv, links no GitHub, posts de blog ou documentação relevante mencionada.
 7. Capítulos / Timestamps / Marcos: Lista dos principais marcos temporais ou títulos de secção relevantes.
@@ -70,7 +70,7 @@ INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
    - Classifica cada um num dos 8 subtipos: 'modelo', 'framework', 'ferramenta', 'agente', 'tecnica', 'hardware', 'plataforma', 'dataset'.
    - Indica o fabricante/autor quando conhecido. Deixa null se desconhecido.
    - Para cada artefacto, escreve 1-2 frases em português sobre o seu papel/relevância NO CONTEXTO específico.
-13. Vídeos Citados / Referenciados: Extrai APENAS vídeos explicitamente citados ou referenciados no conteúdo (resposta, continuação, entrevista, aula). Mantém o título original sem traduzir. Preenche 'url_ou_id' APENAS se constar explicitamente; nunca inventes links ou IDs.  # novo
+13. Vídeos Citados / Referenciados: Extrai APENAS vídeos explicitamente citados ou referenciados no conteúdo (resposta, continuação, entrevista, aula). Mantém o título original sem traduzir. Preenche 'url_ou_id' APENAS se constar explicitamente; nunca inventes links ou IDs.
 
 Responde estritamente de acordo com o esquema JSON fornecido.
 """
@@ -433,7 +433,7 @@ class VideoAnalyzer:
 
         prompt = f"""
 És um assistente especializado em Gestão de Conhecimento Pessoal (PKM) e síntese técnica para o Obsidian.
-Estás a analisar o BLOCO {idx}/{total} de um evento ou conferência técnica longa do YouTube.
+Estás a analisar o BLOCO {idx}/{total} de um evento técnico longo ou conferência no YouTube.
 
 CONTEXTO GLOBAL DO VÍDEO:
 - Título do Vídeo: {dados_video.get('titulo')}

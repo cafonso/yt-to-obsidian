@@ -170,7 +170,7 @@ with tab_processar:
                             f"A processar [{idx}/{total}]: `{u}`"
                         ),
                         on_fim_item=lambda idx, total, _item: barra.progress(
-                            idx / total, text=f"Concluído {idx}/{total} vídeos"
+                            idx / total, text=f"Concluído(s) {idx}/{total} vídeo(s)"
                         ),
                     )
 
@@ -179,7 +179,10 @@ with tab_processar:
 
                 if stats.falhas == 0 and not resumo.avisos_detalhes:
                     status_box.success(
-                        f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeos integrados no Obsidian.\n\n{resumo_stats}"
+                        f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeo integrado no Obsidian.\n\n{resumo_stats}"
+                        if stats.novos_integrados == 1
+                        else f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeos integrados no Obsidian.\n\n{resumo_stats}"
+
                     )
                 elif stats.falhas == 0:
                     status_box.success(f"🎉 Concluído! {resumo_stats}")

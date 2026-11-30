@@ -166,10 +166,36 @@ def test_app_ui_sucesso_limpo_exibe_resumo_em_success(monkeypatch, tmp_path):
     infos = [msg for kind, msg in calls if kind == "st.info"]
 
     assert len(status_success) == 1
-    assert "1/1 vídeos integrados no Obsidian" in status_success[0]
+    assert "1/1 vídeo integrado no Obsidian" in status_success[0]
     assert "**1** novos integrados, **0** já existiam (ignorados), **0** com falha" in status_success[0]
     assert not any("ignorado" in msg or "degradado" in msg for msg in infos)
     assert not any(kind == "st.error" for kind, _ in calls)
+
+
+def test_app_ui_sucesso_multiplos_videos_concordancia_plural(monkeypatch, tmp_path):
+    urls = (
+        "https://www.youtube.com/watch?v=vid00000001\n"
+        "https://www.youtube.com/watch?v=vid00000002"
+    )
+
+    def _fake_processar(**kwargs):
+        return True
+
+    _, calls = _carregar_app_com_fakes(
+        monkeypatch,
+        tmp_path,
+        urls_texto=urls,
+        processar_fn=_fake_processar,
+        estados_por_id={
+            "vid00000001": SimpleNamespace(degradado=False),
+            "vid00000002": SimpleNamespace(degradado=False),
+        },
+    )
+
+    status_success = [msg for kind, msg in calls if kind == "status.success"]
+    assert len(status_success) == 1
+    assert "2/2 vídeos integrados no Obsidian" in status_success[0]
+    assert "**2** novos integrados, **0** já existiam (ignorados), **0** com falha" in status_success[0]
 
 
 def test_app_ui_lote_misto_separa_info_e_error(monkeypatch, tmp_path):

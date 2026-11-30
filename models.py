@@ -29,7 +29,7 @@ class ObraCitada(BaseModel):
     titulo: str = Field(description="Título oficial da obra na língua original (NUNCA traduzir, ex: 'Thinking, Fast and Slow', 'Attention Is All You Need').")
     tipo: str = Field(default="Livro", description="Tipo de obra: 'Livro', 'Artigo', 'Paper' ou 'Ensaio'.")
     autores: List[str] = Field(default_factory=list, description="Lista de autor(es) da obra citada.")
-    contexto: Optional[str] = Field(None, description="Breve nota sobre porque foi citado ou a ideia central retirada da obra.")
+    contexto: Optional[str] = Field(None, description="Breve nota em português sobre o motivo da citação ou a ideia central retirada da obra.")
 
 class VideoCitado(BaseModel):  # novo
     titulo_ou_assunto: str = Field(
