@@ -97,13 +97,22 @@ def acumular_resultado(stats: EstatisticasLote, item: ResultadoItemLote) -> None
         stats.falhas += 1
 
 
+def _pl(n: int, singular: str, plural: str) -> str:
+    return singular if n == 1 else plural
+
+
 def formatar_resumo_estatisticas(stats: EstatisticasLote) -> str:
     """Formata o resumo de estatísticas em linha única para UI ou CLI."""
+    v = stats.total_validos
+    n = stats.novos_integrados
+    e = stats.ja_existentes
+    f = stats.falhas
+
     return (
-        f"**Estatísticas:** {stats.total_validos} URLs válidos — "
-        f"**{stats.novos_integrados}** novos integrados, "
-        f"**{stats.ja_existentes}** já existiam (ignorados), "
-        f"**{stats.falhas}** com falha."
+        f"**Estatísticas:** **{v}** {_pl(v, 'URL válido', 'URLs válidos')} — "
+        f"**{n}** {_pl(n, 'novo integrado', 'novos integrados')}, "
+        f"**{e}** {_pl(e, 'já existia (ignorado)', 'já existiam (ignorados)')}, "
+        f"**{f}** {_pl(f, 'com falha', 'com falha')}."
     )
 
 

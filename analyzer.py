@@ -855,19 +855,39 @@ Responde estritamente de acordo com o esquema JSON fornecido.
         )
         return resultado
 
+    #
     def analisar_palestra(
         self,
         agenda: AgendaScout,
         sessao: SessaoScout,
         texto_palestra: str,
-        canon: Canonicalizer
+        canon: Canonicalizer,
+        forcar: bool = False,
     ) -> PalestraAnalise:
         """Extrai detalhadamente os pontos e entidades de uma palestra individual da conferência."""
-        orador_info = f"{sessao.orador_principal}" if sessao.orador_principal else "Vários / Painel"
-        if sessao.organizacao:
-            orador_info += f" ({sessao.organizacao})"
+        identificador = (
+            f"{agenda.nome_conferencia}|{sessao.segundos_inicio}|{sessao.segundos_fim}|{sessao.ordem}"
+        )
+        assinatura_texto = self.cache.hash_texto(texto_palestra)
+        chave_cache = self.cache.gerar_chave(
+            etapa="analisar_palestra",
+            identificador=identificador,
+            modelo=self.model_name,
+            assinatura_conteudo=assinatura_texto,
+        )
 
-        prompt = f"""
+        palestra = self.cache.obter(
+            chave_cache,
+            PalestraAnalise,
+            ignorar_leitura=forcar,
+        )
+
+        if palestra is None:
+            orador_info = f"{sessao.orador_principal}" if sessao.orador_principal else "Vários / Painel"
+            if sessao.organizacao:
+                orador_info += f" ({sessao.organizacao})"
+
+            prompt = f"""
 És um assistente especializado em Gestão de Conhecimento Pessoal (PKM) e síntese técnica para o Obsidian.
 Estás a analisar uma PALESTRA INDIVIDUAL ({sessao.ordem}/{len(agenda.sessoes)}) dentro da conferência '{agenda.nome_conferencia}' ({agenda.dia_rotulo or 'Dia 1'}).
 
@@ -882,10 +902,10 @@ TRANSCRIÇÃO DESTA PALESTRA:
 
 INSTRUÇÕES DE EXTRAÇÃO:
 0. REGRA ESTRITA DE IDIOMAS E NOMES:
-   - TÍTULOS: Mantém o título da palestra na língua original (inglês).
-   - NOMES DE PESSOAS: Apenas pessoas com NOME COMPLETO canónico (ex: 'Jason Liu', 'Zach Lloyd'). NUNCA apenas primeiro nome.
-   - NOMES DE ARTEFACTOS: Mantém o nome oficial original (ex: 'GPT-4o', 'Claude 3.5 Sonnet', 'ArtCraft', 'Warp', 'LoRA').
-   - RESUMO E TAKEAWAYS: Redige em português claro, formal e correto (PT-PT).
+- TÍTULOS: Mantém o título da palestra na língua original (inglês).
+  - NOMES DE PESSOAS: Apenas pessoas com NOME COMPLETO canónico (ex: 'Jason Liu', 'Zach Lloyd'). NUNCA apenas primeiro nome.
+  - NOMES DE ARTEFACTOS: Mantém o nome oficial original (ex: 'GPT-4o', 'Claude 3.5 Sonnet', 'ArtCraft', 'Warp', 'LoRA').
+  - RESUMO E TAKEAWAYS: Redige em português claro, formal e correto (PT-PT).
 
 1. Título da Palestra: Título oficial ou descritivo da apresentação na língua original.
 2. Resumo Executivo: 2 a 3 parágrafos densos e claros em português (PT-PT) sobre o conteúdo central debatido por este orador.
@@ -902,18 +922,30 @@ INSTRUÇÕES DE EXTRAÇÃO:
 
 Responde estritamente de acordo com o esquema JSON fornecido.
 """
-        config_obj = types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=PalestraAnalise,
-            temperature=0.2,
-        )
+            config_obj = types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=PalestraAnalise,
+                temperature=0.2,
+            )
 
-        resp = self._chamar_com_fallback(self.model_name, [prompt], config_obj)
+            resp = self._chamar_com_fallback(self.model_name, [prompt], config_obj)
 
-        if not resp or not resp.parsed:
-            raise ValueError(f"Falha ao analisar a palestra #{sessao.ordem}: {sessao.titulo_palestra}")
+            if not resp or not resp.parsed:
+                raise ValueError(f"Falha ao analisar a palestra #{sessao.ordem}: {sessao.titulo_palestra}")
 
-        palestra: PalestraAnalise = resp.parsed
+            palestra = resp.parsed
+            self.cache.guardar(
+                chave_cache,
+                palestra,
+                meta={
+                    "etapa": "analisar_palestra",
+                    "conferencia": agenda.nome_conferencia,
+                    "segundos_inicio": sessao.segundos_inicio,
+                    "segundos_fim": sessao.segundos_fim,
+                    "ordem": sessao.ordem,
+                },
+                ignorar_escrita=forcar,
+            )
 
         palestra.pessoas = canon.canonicalizar_pessoas(palestra.pessoas)
         palestra.artefactos = canon.canonicalizar_artefactos(palestra.artefactos)

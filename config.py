@@ -60,6 +60,10 @@ CANON_APRENDER_ALIASES = os.environ.get("CANON_APRENDER_ALIASES", "1") == "1"
 CANON_ESCREVER_REVISAO = os.environ.get("CANON_ESCREVER_REVISAO", "1") == "1"
 CANON_ESCREVER_DECISOES = os.environ.get("CANON_ESCREVER_DECISOES", "1") == "1"
 
+# DECISÕES ROTAÇÃO E DIMENSÃO
+DECISOES_MAX_BYTES = 2 * 1024 * 1024
+DECISOES_MAX_BACKUPS = 3
+
 # ---------------------------------------------------------------------------
 # Retry / backoff nas chamadas ao Gemini
 # ---------------------------------------------------------------------------

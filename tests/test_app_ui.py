@@ -167,7 +167,7 @@ def test_app_ui_sucesso_limpo_exibe_resumo_em_success(monkeypatch, tmp_path):
 
     assert len(status_success) == 1
     assert "1/1 vídeo integrado no Obsidian" in status_success[0]
-    assert "**1** novos integrados, **0** já existiam (ignorados), **0** com falha" in status_success[0]
+    assert "**1** novo integrado, **0** já existiam (ignorados), **0** com falha" in status_success[0]
     assert not any("ignorado" in msg or "degradado" in msg for msg in infos)
     assert not any(kind == "st.error" for kind, _ in calls)
 
@@ -225,7 +225,7 @@ def test_app_ui_lote_misto_separa_info_e_error(monkeypatch, tmp_path):
     errors = [msg for kind, msg in calls if kind == "st.error"]
 
     assert len(status_warnings) == 1
-    assert "**1** novos integrados, **1** já existiam (ignorados), **1** com falha" in status_warnings[0]
+    assert "**1** novo integrado, **1** já existia (ignorado), **1** com falha" in status_warnings[0]
     assert any("vid00000002" in msg and "ignorado" in msg for msg in infos)
     assert any("vid00000003" in msg and "Falha simulada" in msg for msg in errors)
 

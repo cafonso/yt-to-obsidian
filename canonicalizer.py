@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import os
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -30,6 +31,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 from rapidfuzz import fuzz, process
+
+import config
 
 from models import ArtefactoIA, ObraCitada, PessoaMencionada
 from utils import eh_nome_valido_pessoa 
@@ -169,6 +172,70 @@ class Canonicalizer:
                     idx[norm(a)] = canonical
             self._lookup[tipo] = idx
 
+
+    def _caminho_backup_decisoes(self, indice: int) -> Path:
+        """Gera o caminho do ficheiro rodado, ex.: decisoes.1.jsonl."""
+        return self.decisoes_path.with_name(
+            f"{self.decisoes_path.stem}.{indice}{self.decisoes_path.suffix}"
+        )
+
+    def _rodar_decisoes_se_necessario(self, bytes_novos: int) -> None:
+        max_bytes = getattr(config, "DECISOES_MAX_BYTES", 2 * 1024 * 1024)
+        max_backups = getattr(config, "DECISOES_MAX_BACKUPS", 3)
+
+        if not self.decisoes_path.exists():
+            return
+
+        tamanho_atual = self.decisoes_path.stat().st_size
+        if tamanho_atual + bytes_novos <= max_bytes:
+            return
+
+        if max_backups <= 0:
+            self.decisoes_path.unlink(missing_ok=True)
+            return
+
+        mais_antigo = self._caminho_backup_decisoes(max_backups)
+        if mais_antigo.exists():
+            mais_antigo.unlink()
+
+        for idx in range(max_backups, 1, -1):
+            origem = self._caminho_backup_decisoes(idx - 1)
+            destino = self._caminho_backup_decisoes(idx)
+            if origem.exists():
+                os.replace(origem, destino)
+
+        os.replace(self.decisoes_path, self._caminho_backup_decisoes(1))
+        
+    def _filtrar_decisoes_novas(self, decisoes: List[Any]) -> List[Any]:
+        """Devolve apenas decisões inéditas para (tipo, raw) ou com mudança de estado."""
+        ultimo_estado: dict[tuple[Any, Any], tuple[Any, Any, Any]] = {}
+
+        if self.decisoes_path.exists():
+            for linha in self.decisoes_path.read_text(encoding="utf-8").splitlines():
+                linha = linha.strip()
+                if not linha:
+                    continue
+                try:
+                    registo = json.loads(linha)
+                except json.JSONDecodeError:
+                    continue
+                chave = (registo.get("tipo"), registo.get("raw"))
+                ultimo_estado[chave] = (
+                    registo.get("canonical"),
+                    registo.get("metodo"),
+                    registo.get("incerto"),
+                )
+
+        filtradas: List[Any] = []
+        for d in decisoes:
+            chave = (d.tipo, d.raw)
+            estado_atual = (d.canonical, d.metodo, d.incerto)
+            if ultimo_estado.get(chave) != estado_atual:
+                filtradas.append(d)
+                ultimo_estado[chave] = estado_atual
+
+        return filtradas
+
     def gravar(self):
         """Persiste aliases.yaml, decisoes.jsonl e revisao.md (respeitando os flags)."""
         # Garante que os diretórios existem antes de escrever
@@ -182,11 +249,25 @@ class Canonicalizer:
                 encoding="utf-8",
             )
 
-        # 2. decisoes.jsonl — append (auditoria)
+        
+        # 2. decisoes.jsonl — append (auditoria) sem duplicados por (tipo, raw) e estado
         if self.escrever_decisoes and self._decisoes:
-            with self.decisoes_path.open("a", encoding="utf-8") as f:
-                for d in self._decisoes:
-                    f.write(json.dumps(d.to_dict(), ensure_ascii=False) + "\n")
+            decisoes_a_gravar = self._filtrar_decisoes_novas(self._decisoes)
+            if decisoes_a_gravar:
+                linhas_decisoes = [
+                    json.dumps(d.to_dict(), ensure_ascii=False) + "\n"
+                    for d in decisoes_a_gravar
+                ]
+                bytes_novos = sum(len(linha.encode("utf-8")) for linha in linhas_decisoes)
+                self._rodar_decisoes_se_necessario(bytes_novos)
+
+                with self.decisoes_path.open("a", encoding="utf-8") as f:
+                    f.writelines(linhas_decisoes)
+
+                if self.decisoes_path.stat().st_size > getattr(config, "DECISOES_MAX_BYTES", 2 * 1024 * 1024):
+                    bytes_novos = 0
+                    self._rodar_decisoes_se_necessario(bytes_novos)
+                
 
        
         # 3. revisao.md — acrescenta apenas pares ambíguos inéditos
@@ -264,9 +345,10 @@ class Canonicalizer:
                 if score >= self.threshold_revisao:
                     d = Decisao(tipo, nome, candidato, "fuzzy", int(score), incerto=True)
                     self._revisao.append(d)
-                    self._decisoes.append(d)
                     # Não funde automaticamente — devolve o raw como canónico próprio
                     return nome, Decisao(tipo, nome, nome, "fallback")
+                    
+               
 
         # Via 3: fallback — nome novo, fica como está
         return nome, Decisao(tipo, nome, nome, "fallback")

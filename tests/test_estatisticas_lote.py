@@ -1,6 +1,10 @@
 #tests/test_estatisticas_lote.py
 
 from types import SimpleNamespace
+import pytest
+
+
+
 
 from lote_processamento import (
     EstatisticasLote,
@@ -158,7 +162,29 @@ def test_executar_lote_misto_contabiliza_novos_ignorados_e_falhas():
     resumo = formatar_resumo_estatisticas(stats)
     assert (
         resumo
-        == "**Estatísticas:** 3 URLs válidos — **1** novos integrados, **1** já existiam (ignorados), **1** com falha."
+        == "**Estatísticas:** **3** URLs válidos — **1** novo integrado, **1** já existia (ignorado), **1** com falha."
     )
     assert [r.estado for r in resultados] == ["integrado", "ignorado", "falha"]
     assert len(eventos_progresso) == 6
+    
+
+
+@pytest.mark.parametrize(
+    ("stats", "esperado"),
+    [
+        (
+            EstatisticasLote(total_validos=0, novos_integrados=0, ja_existentes=0, falhas=0),
+            "**Estatísticas:** **0** URLs válidos — **0** novos integrados, **0** já existiam (ignorados), **0** com falha.",
+        ),
+        (
+            EstatisticasLote(total_validos=1, novos_integrados=1, ja_existentes=1, falhas=1),
+            "**Estatísticas:** **1** URL válido — **1** novo integrado, **1** já existia (ignorado), **1** com falha.",
+        ),
+        (
+            EstatisticasLote(total_validos=2, novos_integrados=3, ja_existentes=2, falhas=4),
+            "**Estatísticas:** **2** URLs válidos — **3** novos integrados, **2** já existiam (ignorados), **4** com falha.",
+        ),
+    ],
+)
+def test_formatar_resumo_estatisticas_concordancia(stats, esperado):
+    assert formatar_resumo_estatisticas(stats) == esperado

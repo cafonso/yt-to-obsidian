@@ -1,11 +1,14 @@
 import pytest
 from pathlib import Path
 
+import json
+
 from utils import eh_organizacao, eh_nome_valido_pessoa
 from extrator import extrair_id_youtube, formatar_tempo
 from canonicalizer import norm, chave_bloqueio, Canonicalizer
 
-
+import config
+from canonicalizer import Canonicalizer
 from models import ArtefactoIA, ObraCitada, PessoaMencionada
 import yaml
 
@@ -149,3 +152,139 @@ def test_canonicalizer_persiste_aliases_e_recarrega(tmp_path) -> None:
 
     c2 = Canonicalizer(aliases_path=aliases_file, decisoes_path=decisoes_file, revisao_path=revisao_file)
     assert c2.canonicalizar_strings("tema", ["Fine Tuning"]) == ["Fine-Tuning"]
+    
+    import json
+import pytest
+import config
+from canonicalizer import Canonicalizer, PessoaMencionada
+
+
+def test_decisoes_rotacao_por_tamanho_e_backups(tmp_path, monkeypatch):
+    """Garante rotação de decisoes.jsonl ao atingir o limite e respeito por DECISOES_MAX_BACKUPS."""
+    monkeypatch.setattr(config, "DECISOES_MAX_BYTES", 120)
+    monkeypatch.setattr(config, "DECISOES_MAX_BACKUPS", 3)
+
+    aliases_p = tmp_path / "aliases.yaml"
+    decisoes_p = tmp_path / "decisoes.jsonl"
+    revisao_p = tmp_path / "revisao.md"
+
+    for lote in range(5):
+        canon = Canonicalizer(
+            aliases_path=aliases_p,
+            decisoes_path=decisoes_p,
+            revisao_path=revisao_p,
+        )
+        pessoas = [
+            PessoaMencionada(nome=f"Pessoa Unica {lote}A", papel_ou_bio="investigador"),
+            PessoaMencionada(nome=f"Pessoa Unica {lote}B", papel_ou_bio="engenheiro"),
+        ]
+        canon.canonicalizar_pessoas(pessoas)
+        canon.gravar()
+
+    assert (tmp_path / "decisoes.1.jsonl").exists()
+    assert (tmp_path / "decisoes.2.jsonl").exists()
+    assert (tmp_path / "decisoes.3.jsonl").exists()
+    assert not (tmp_path / "decisoes.4.jsonl").exists()
+    
+
+def test_decisoes_rotacao_pos_escrita_em_lote_grande(tmp_path, monkeypatch):
+    """Garante que um lote único maior que o limite também dispara rotação."""
+    monkeypatch.setattr(config, "DECISOES_MAX_BYTES", 80)
+    monkeypatch.setattr(config, "DECISOES_MAX_BACKUPS", 2)
+
+    aliases_p = tmp_path / "aliases.yaml"
+    decisoes_p = tmp_path / "decisoes.jsonl"
+    revisao_p = tmp_path / "revisao.md"
+
+    canon = Canonicalizer(
+        aliases_path=aliases_p,
+        decisoes_path=decisoes_p,
+        revisao_path=revisao_p,
+    )
+    pessoas = [
+        PessoaMencionada(nome=f"Entidade Longa Numero {i}", papel_ou_bio="desc")
+        for i in range(6)
+    ]
+    canon.canonicalizar_pessoas(pessoas)
+    canon.gravar()
+
+    assert (tmp_path / "decisoes.1.jsonl").exists()
+    assert not decisoes_p.exists()
+
+def test_resolver_ambiguo_nao_duplica_decisoes(tmp_path):
+    """No ramo ambíguo, regista uma entrada em _revisao e apenas uma em _decisoes."""
+    aliases_p = tmp_path / "aliases.yaml"
+    decisoes_p = tmp_path / "decisoes.jsonl"
+    revisao_p = tmp_path / "revisao.md"
+
+    canon = Canonicalizer(
+        aliases_path=aliases_p,
+        decisoes_path=decisoes_p,
+        revisao_path=revisao_p,
+        threshold_fusao_auto=98,
+        threshold_revisao=75,
+        blocking_por_ultimo_token=False,
+    )
+
+    # Semente com nome canónico conhecido
+    canon.canonicalizar_pessoas([PessoaMencionada(nome="Andre Karpathy", papel_ou_bio="ia")])
+    canon._decisoes.clear()
+    canon._revisao.clear()
+
+    # Variante com pequena diferença para ficar na faixa de revisão ambígua
+    resultado = canon.canonicalizar_pessoas(
+        [PessoaMencionada(nome="Andrei Karpathy", papel_ou_bio="ia")]
+    )
+
+    assert len(canon._revisao) == 1
+    assert canon._revisao[0].incerto is True
+    assert canon._revisao[0].canonical == "Andre Karpathy"
+
+    assert len(canon._decisoes) == 1
+    assert canon._decisoes[0].metodo == "fallback"
+    assert canon._decisoes[0].raw == "Andrei Karpathy"
+    
+    def test_decisoes_ignora_duplicados_mesmo_estado_e_regista_mudanca(tmp_path):
+        """Ignora repetições iguais por (tipo, raw) e escreve quando muda o resultado ou estado."""
+        aliases_p = tmp_path / "aliases.yaml"
+        decisoes_p = tmp_path / "decisoes.jsonl"
+        revisao_p = tmp_path / "revisao.md"
+
+        canon1 = Canonicalizer(
+            aliases_path=aliases_p,
+            decisoes_path=decisoes_p,
+            revisao_path=revisao_p,
+        )
+        canon1.canonicalizar_pessoas([
+            PessoaMencionada(nome="Alex Cornell", papel_ou_bio="designer"),
+            PessoaMencionada(nome="Alex Cornell", papel_ou_bio="designer"),
+        ])
+        canon1.gravar()
+
+        linhas_1 = decisoes_p.read_text(encoding="utf-8").strip().splitlines()
+        assert len(linhas_1) == 1
+
+        # Nova execução com o mesmo nome e mesmo desfecho não deve acrescentar linha
+        canon2 = Canonicalizer(
+            aliases_path=aliases_p,
+            decisoes_path=decisoes_p,
+            revisao_path=revisao_p,
+        )
+        canon2.canonicalizar_pessoas([
+            PessoaMencionada(nome="Alex Cornell", papel_ou_bio="designer"),
+        ])
+        canon2.gravar()
+
+        linhas_2 = decisoes_p.read_text(encoding="utf-8").strip().splitlines()
+        assert len(linhas_2) == 1
+
+        # Se a decisão muda (por exemplo, passa a ter um alias canónico resolvido), deve registar
+        canon2._dict["pessoas"]["Alex Cornell"] = "Alex Cornell (Studio)"
+        canon2._decisoes.clear()
+        canon2.canonicalizar_pessoas([
+            PessoaMencionada(nome="Alex Cornell", papel_ou_bio="designer"),
+        ])
+        canon2.gravar()
+
+        linhas_3 = decisoes_p.read_text(encoding="utf-8").strip().splitlines()
+        assert len(linhas_3) == 2
