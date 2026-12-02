@@ -108,7 +108,7 @@ with tab_processar:
 
     col_btn, _ = st.columns([1, 3])
     with col_btn:
-        iniciar = st.button("🚀 Iniciar Extração", type="primary", use_container_width=True)
+        iniciar = st.button("🚀 Iniciar Extração", type="primary", width='stretch')
 
     if iniciar:
         linhas_raw = []
@@ -237,4 +237,4 @@ with tab_historico:
             }
             for vid, info in reversed(list(historico.items()))
         ]
-        st.dataframe(registos, use_container_width=True, hide_index=True)
+        st.dataframe(registos, width='stretch', hide_index=True)
