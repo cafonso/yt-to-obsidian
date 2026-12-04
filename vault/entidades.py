@@ -139,6 +139,40 @@ class EntidadesWriter:
 
         return " · ".join(partes)
 
+    @staticmethod
+    def _atualizar_seccao_bloco(conteudo: str, cabecalho: str, bloco: str) -> str:
+        """Insere ou substitui de forma idempotente uma secção H3 (`### ...`) numa nota."""
+        if not bloco:
+            return conteudo
+        bloco_limpo = bloco.rstrip() + "\n"
+        if cabecalho in conteudo:
+            texto_bloco = "\n\n" + bloco_limpo
+            return re.sub(
+                rf"(?ms)\n*{re.escape(cabecalho)}\n[\s\S]*?(?=\n### |\Z)",
+                lambda _m, subst=texto_bloco: subst,
+                conteudo,
+                count=1,
+            )
+        return conteudo.rstrip() + "\n\n" + bloco_limpo
+
+    def _formatar_bloco_calibre_autor(self, livros: List[Any] | None) -> str:
+        """Formata a secção `### 📚 No Calibre` com os livros do autor no catálogo."""
+        if not livros:
+            return ""
+        linhas = ["### 📚 No Calibre"]
+        for lv in livros:
+            titulo_lv = getattr(lv, "titulo", "") or ""
+            if not titulo_lv:
+                continue
+            links_lv = self._formatar_links_calibre(lv, "Abrir ficheiro")
+            if links_lv:
+                linhas.append(f"- {titulo_lv} — {links_lv}")
+            else:
+                linhas.append(f"- {titulo_lv}")
+        if len(linhas) == 1:
+            return ""
+        return "\n".join(linhas) + "\n"
+
     def _formatar_bloco_calibre(self, enriquecimento: EnriquecimentoLivro | None) -> str:
         if enriquecimento is None:
             return ""
@@ -210,6 +244,7 @@ class EntidadesWriter:
         video_link: str,
         obras: List[str],
         aliases: List[str] | None = None,
+        livros_calibre: List[Any] | None = None,
     ) -> None:
         """Cria ou atualiza a nota de uma pessoa com merge seguro e escrita atómica."""
         if not pessoa or not pessoa.nome or not eh_nome_valido_pessoa(pessoa.nome):
@@ -242,6 +277,11 @@ class EntidadesWriter:
                 conteudo += f"- {obra_link}\n"
 
             conteudo += f"\n### 📹 Mencionada nos Vídeos:\n- {video_link}\n"
+            bloco_calibre = self._formatar_bloco_calibre_autor(livros_calibre)
+            if bloco_calibre:
+                conteudo = self._atualizar_seccao_bloco(
+                    conteudo, "### 📚 No Calibre", bloco_calibre
+                )
             self.core._escrever_atomico(caminho, conteudo)
             return
 
@@ -260,6 +300,12 @@ class EntidadesWriter:
         for obra_link in obras_links:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
                 conteudo_atual, "### 📚 Obras Relacionadas:", obra_link
+            )
+
+        bloco_calibre = self._formatar_bloco_calibre_autor(livros_calibre)
+        if bloco_calibre:
+            conteudo_atual = self._atualizar_seccao_bloco(
+                conteudo_atual, "### 📚 No Calibre", bloco_calibre
             )
 
         self.core._escrever_atomico(caminho, conteudo_atual)
@@ -388,16 +434,9 @@ class EntidadesWriter:
         bloco_calibre = self._formatar_bloco_calibre(enriquecimento)
         if bloco_calibre:
             conteudo_atual = caminho.read_text(encoding="utf-8")
-            texto_bloco = "\n\n" + bloco_calibre.rstrip()
-            if "### 📚 Calibre" in conteudo_atual:
-                conteudo_atual = re.sub(
-                    r"(?ms)\n?### 📚 Calibre\n[\s\S]*?(?=\n### |\Z)",
-                    lambda _m, subst=texto_bloco: subst,
-                    conteudo_atual,
-                    count=1,
-                )
-            else:
-                conteudo_atual = conteudo_atual.rstrip() + "\n\n" + bloco_calibre
+            conteudo_atual = self._atualizar_seccao_bloco(
+                conteudo_atual, "### 📚 Calibre", bloco_calibre
+            )
             self.core._escrever_atomico(caminho, conteudo_atual)
 
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str) -> None:

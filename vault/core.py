@@ -310,6 +310,26 @@ class ObsidianVaultWriter:
         )
         return pessoas_validas, organizacoes_todas
         
+    def _obter_catalogo_calibre(self) -> Optional[Any]:
+        """Carrega o catálogo Calibre configurado para o writer, devolvendo None em caso de erro."""
+        try:
+            from calibre_catalogo import obter_catalogo_calibre, resolver_caminho_catalogo_cache
+
+            bib = self.biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
+            snapshot = resolver_caminho_catalogo_cache(
+                biblioteca_path=bib.caminho,
+                nome_biblioteca=bib.nome,
+                cache_dir=config.PASTA_CACHE_CALIBRE_PADRAO,
+            )
+            return obter_catalogo_calibre(
+                snapshot_path=snapshot,
+                biblioteca_path=bib.caminho,
+                biblioteca_url_nome=bib.url_nome,
+            )
+        except Exception as exc:
+            logger.warning("Catálogo Calibre ignorado por erro: %s", exc)
+            return None
+
     def _resolver_enriquecimentos_obras(
         self,
         obras: List[ObraCitada],
@@ -318,20 +338,11 @@ class ObsidianVaultWriter:
         if not obras:
             return None
         try:
-            from calibre_catalogo import obter_catalogo_calibre, resolver_caminho_catalogo_cache
             from calibre_enriquecimento import enriquecer_livros_citados
 
-            bib = self.biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
-            snapshot = resolver_caminho_catalogo_cache(
-                biblioteca_path=bib.caminho,
-                nome_biblioteca=bib.nome,
-                cache_dir=config.PASTA_CACHE_CALIBRE_PADRAO,
-            )
-            catalogo = obter_catalogo_calibre(
-                snapshot_path=snapshot,
-                biblioteca_path=bib.caminho,
-                biblioteca_url_nome=bib.url_nome,
-            )
+            catalogo = self._obter_catalogo_calibre()
+            if catalogo is None:
+                return None
             resultados = enriquecer_livros_citados(
                 catalogo=catalogo,
                 obras_citadas=obras,
@@ -346,6 +357,38 @@ class ObsidianVaultWriter:
         except Exception as exc:
             logger.warning("Enriquecimento Calibre ignorado por erro: %s", exc)
             return None
+
+    def enriquecer_pessoas_existentes_calibre(self) -> Dict[str, int]:
+        """Percorre todas as notas em `Pessoas/` e adiciona/atualiza `### 📚 No Calibre`."""
+        stats = {"verificadas": 0, "com_correspondencia": 0, "atualizadas": 0}
+        if not self.pasta_pessoas.exists():
+            return stats
+
+        catalogo = self._obter_catalogo_calibre()
+        if catalogo is None:
+            return stats
+
+        for caminho in sorted(self.pasta_pessoas.glob("*.md")):
+            stats["verificadas"] += 1
+            conteudo = caminho.read_text(encoding="utf-8")
+            m_titulo = re.search(r"(?m)^#\s+(.+?)\s*$", conteudo)
+            nome = m_titulo.group(1).strip() if m_titulo else caminho.stem
+            res_autor = catalogo.consultar_autor(nome)
+            livros = getattr(res_autor, "livros", None) or []
+            if not livros:
+                continue
+            stats["com_correspondencia"] += 1
+            bloco = self.entidades._formatar_bloco_calibre_autor(livros)
+            if not bloco:
+                continue
+            novo_conteudo = self.entidades._atualizar_seccao_bloco(
+                conteudo, "### 📚 No Calibre", bloco
+            )
+            if novo_conteudo != conteudo:
+                self._escrever_atomico(caminho, novo_conteudo)
+                stats["atualizadas"] += 1
+
+        return stats
             
 
     def _persistir_entidades_relacionadas(
@@ -360,9 +403,19 @@ class ObsidianVaultWriter:
         enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Cria/atualiza todas as notas atómicas ligadas a um vídeo ou palestra."""
+        catalogo_calibre = self._obter_catalogo_calibre() if pessoas_validas else None
         for p in pessoas_validas:
             obras_desta_pessoa = [o.titulo for o in obras if p.nome in o.autores]
-            self.salvar_ou_atualizar_pessoa(p, nota_wikilink, obras_desta_pessoa)
+            livros_calibre = []
+            if catalogo_calibre is not None:
+                res_autor = catalogo_calibre.consultar_autor(p.nome)
+                livros_calibre = getattr(res_autor, "livros", None) or []
+            self.salvar_ou_atualizar_pessoa(
+                p,
+                nota_wikilink,
+                obras_desta_pessoa,
+                livros_calibre=livros_calibre,
+            )
 
         mapa_obras = enriquecimentos_obras or {}
         for o in obras:
@@ -460,8 +513,19 @@ class ObsidianVaultWriter:
     def _ligar_fabricante(self, fabricante: str, artefacto_nome: str, video_link: str):
         self.entidades.ligar_fabricante(fabricante, artefacto_nome, video_link)
 
-    def salvar_ou_atualizar_pessoa(self, pessoa: PessoaMencionada, video_link: str, obras: List[str]):
-        self.entidades.salvar_ou_atualizar_pessoa(pessoa, video_link, obras)
+    def salvar_ou_atualizar_pessoa(
+        self,
+        pessoa: PessoaMencionada,
+        video_link: str,
+        obras: List[str],
+        livros_calibre: Optional[List[Any]] = None,
+    ):
+        self.entidades.salvar_ou_atualizar_pessoa(
+            pessoa,
+            video_link,
+            obras,
+            livros_calibre=livros_calibre,
+        )
 
     def salvar_ou_atualizar_organizacao(
         self,

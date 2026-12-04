@@ -472,6 +472,7 @@ def menu_interativo(
         print("6. Ver configuração da canonicalização")
         print("7. Ver / limpar cache local de respostas LLM")
         print("8. Mudar biblioteca do Calibre")
+        print("9. Atualizar notas de Pessoas com catálogo Calibre")
         print("0. Sair")
         print("=" * 50)
 
@@ -548,6 +549,13 @@ def menu_interativo(
                 print(
                     f"✓ Biblioteca Calibre atualizada para: {bib_calibre.nome} ({bib_calibre.caminho})"
                 )
+        elif opcao == "9":
+            stats = writer.enriquecer_pessoas_existentes_calibre()
+            print(
+                f"✓ Pessoas verificadas: {stats['verificadas']} | "
+                f"Com livros no Calibre: {stats['com_correspondencia']} | "
+                f"Notas atualizadas: {stats['atualizadas']}"
+            )
         elif opcao == "0":
             print("\nAté breve!")
             break
@@ -566,6 +574,11 @@ def main() -> None:
         "-c",
         default=None,
         help="Nome (de BIBLIOTECAS_CALIBRE_CONHECIDAS) ou caminho da biblioteca Calibre",
+    )
+    parser.add_argument(
+        "--atualizar-pessoas-calibre",
+        action="store_true",
+        help="Percorre todas as notas em Pessoas/ e adiciona/atualiza a secção ### 📚 No Calibre",
     )
     parser.add_argument("--forcar", "-f", action="store_true", help="Forçar reprocessamento mesmo se já estiver no histórico")
     parser.add_argument("--split", action="store_true", help="Forçar modo conferência (dividir em notas por palestra)")
@@ -591,6 +604,16 @@ def main() -> None:
 
     if args.limpar_cache:
         limpar_cache_local(cache, confirmar=False)
+        if not args.url and not args.lista and not args.atualizar_pessoas_calibre:
+            return
+
+    if args.atualizar_pessoas_calibre:
+        stats = writer.enriquecer_pessoas_existentes_calibre()
+        print(
+            f"✓ Pessoas verificadas: {stats['verificadas']} | "
+            f"Com livros no Calibre: {stats['com_correspondencia']} | "
+            f"Notas atualizadas: {stats['atualizadas']}"
+        )
         if not args.url and not args.lista:
             return
 

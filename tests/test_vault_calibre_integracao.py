@@ -193,3 +193,92 @@ def test_menu_interativo_opcao8_muda_biblioteca_calibre(tmp_path, monkeypatch):
     assert len(writers_criados) == 2
     assert writers_criados[0] == config.BIBLIOTECA_CALIBRE_PADRAO
     assert writers_criados[1] == bib_sec
+
+
+def test_pessoa_mencionada_recebe_bloco_calibre_e_backfill_atualiza_existentes(tmp_path, monkeypatch):
+    bib_dir = tmp_path / "LibPessoas"
+    bib_dir.mkdir()
+    cache_dir = tmp_path / "cache"
+
+    monkeypatch.setattr(
+        config,
+        "BIBLIOTECA_CALIBRE_PADRAO",
+        config.BibliotecaCalibreConfig(nome="Principal", caminho=bib_dir, url_nome="Principal"),
+    )
+    monkeypatch.setattr(config, "PASTA_CACHE_CALIBRE_PADRAO", cache_dir)
+
+    from calibre_catalogo import resolver_caminho_catalogo_cache
+
+    snapshot = resolver_caminho_catalogo_cache(
+        biblioteca_path=bib_dir,
+        nome_biblioteca="Principal",
+        cache_dir=cache_dir,
+    )
+    epub_path = bib_dir / "Daron Acemoglu" / "Power and Progress (42).epub"
+    epub_path.parent.mkdir(parents=True, exist_ok=True)
+    epub_path.write_text("dummy", encoding="utf-8")
+    _escrever_snapshot(
+        snapshot,
+        [
+            {
+                "book_id": 42,
+                "titulo": "Power and Progress",
+                "autores": ["Daron Acemoglu", "Simon Johnson"],
+                "ficheiros": [str(epub_path)],
+                "formatos": ["EPUB"],
+            }
+        ],
+    )
+
+    vault_dir = tmp_path / "vault"
+    writer = ObsidianVaultWriter(str(vault_dir), validar_links=False)
+
+    # 1) Nota existente criada antes da integração Calibre
+    nota_existente = vault_dir / config.PASTA_PESSOAS / "Daron Acemoglu.md"
+    nota_existente.write_text(
+        "---\ntipo: pessoa\ntags:\n  - pessoa\naliases: []\nobras: []\n---\n"
+        "# Daron Acemoglu\n\n"
+        "> Economista no MIT.\n\n"
+        "### 📚 Obras Relacionadas:\n\n"
+        "### 📹 Mencionada nos Vídeos:\n"
+        "- [[Video Anterior]]\n",
+        encoding="utf-8",
+    )
+
+    stats1 = writer.enriquecer_pessoas_existentes_calibre()
+    assert stats1 == {"verificadas": 1, "com_correspondencia": 1, "atualizadas": 1}
+
+    conteudo_apos = nota_existente.read_text(encoding="utf-8")
+    assert "### 📚 No Calibre" in conteudo_apos
+    assert "Power and Progress" in conteudo_apos
+    assert "[Abrir no Calibre](<calibre://show-book/Principal/42>)" in conteudo_apos
+    assert "[[Video Anterior]]" in conteudo_apos
+
+    # Idempotente na segunda execução
+    stats2 = writer.enriquecer_pessoas_existentes_calibre()
+    assert stats2 == {"verificadas": 1, "com_correspondencia": 1, "atualizadas": 0}
+
+    # 2) Novo vídeo que apenas menciona a pessoa (sem obras citadas)
+    analise = AnaliseVideo(
+        titulo_sugerido="Novo Video",
+        resumo_executivo="Resumo.",
+        takeaways_principais=["Ponto 1"],
+        temas=["Economia"],
+        pessoas=[PessoaMencionada(nome="Daron Acemoglu", papel_ou_bio="Economista no MIT.")],
+        obras=[],
+    )
+    writer.salvar_video(
+        {
+            "id": "vid999",
+            "titulo": "Novo Video",
+            "canal": "Canal",
+            "url": "https://youtu.be/vid999",
+            "data": "2026-01-02",
+        },
+        analise,
+        data_leitura="2026-12-04",
+    )
+
+    conteudo_final = nota_existente.read_text(encoding="utf-8")
+    assert conteudo_final.count("### 📚 No Calibre") == 1
+    assert "[[Novo Video]]" in conteudo_final
