@@ -12,13 +12,13 @@ Para cada vídeo ou palestra processada, é criada uma página estruturada em `V
 - **⚠️ Tensões, Riscos & Mitos Desmontados:** Contraditório, limites técnicos dos modelos e mitos desmistificados.
 - **📅 Agenda & Previsões Futuras:** Datas de lançamento anunciadas, conferências, janelas de IPOs ou cronogramas.
 - **👤 Pessoas Mencionadas:** Apenas figuras com Nome Completo deduzido, criando notas biográficas dedicadas.
-- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com `[[link]]` ao(s) respetivo(s) autor(es).
+- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com `[[link]]` ao(s) respetivo(s) autor(es) e enriquecimento opcional com o catálogo local do Calibre (`### 📚 Calibre`).
 - **🎬 Vídeos Citados / Referenciados:** Vídeos mencionados no conteúdo ou descrição, cruzados com o histórico do cofre para gerar `[[wikilinks]]` quando já processados.
 - **🏢 Organizações & Entidades:** Laboratórios, empresas e instituições chave.
 - **🔗 Links & Recursos Mencionados:** URLs de *papers* (arXiv), repositórios GitHub, blogs e ferramentas citadas (com validação opcional de disponibilidade).
 - **⏱️ Capítulos / Timestamps:** Linha temporal navegável.
 - **🏷️ Temas Abordados:** Terminologia técnica internacional (com tradução opcional entre parênteses).
-- **🧩 Artefactos:** Modelos, *frameworks*, ferramentas, agentes, técnicas, *hardware*, plataformas e *datasets* (com fabricante/autor associado).
+- **🧩 Artefactos:** Modelos, *frameworks*, ferramentas, agentes, técnicas, *hardware*, plataformas e *datasets* (com fabricante/autor associado), filtrando artefactos já listados como obras citadas.
 
 ## 📦 Instalação & Gestão de Dependências
 
@@ -84,37 +84,50 @@ Fallback de áudio: Se o YouTube bloquear o endpoint de legendas, descarrega o �
 
 Pipeline Map-Reduce & The Scout: Vídeos longos são segmentados (ffmpeg para áudio ou fatiamento temporal para texto). Se for conferência com vários oradores, o The Scout mapeia a agenda e gera notas por palestra ligadas a um Índice MOC.
 
+## 📚 Integração com o Calibre
+
+Ao persistir obras citadas em `Livros/`, o `ObsidianVaultWriter` consulta o catálogo local do Calibre (com cache em `.cache/` por biblioteca, configurável em `config.py` via `CALIBRE_LIBRARY_PATH`, `CALIBRE_LIBRARY_URL_NAME` e `CALIBRE_CACHE_DIR`). Quando encontra correspondência (ou outros livros do mesmo autor), acrescenta/atualiza a secção `### 📚 Calibre` na nota da obra.
+
 ## 📁 Estrutura da aplicação
 ```
 Plaintext
-├── app.py               # Interface web em Streamlit (processar, revisão, histórico)
-├── analyzer.py          # Comunicação com Gemini, retries/backoff, Map-Reduce e Scout
-├── canonicalizer.py     # Resolução determinística e fuzzy match de entidades
-├── config.py            # Configurações centralizadas e thresholds
-├── extrator.py          # Extração de metadados, legendas e fatiamento via yt-dlp/ffmpeg
-├── main.py              # CLI, menu interativo e orquestração do pipeline
-├── models.py            # Esquemas Pydantic para Structured Outputs
-├── README.md            # Documentação do projeto
-├── regras.py            # Regras puras de decisão (ex.: salto por histórico)
-├── som-para-txt.py      # Utilitário auxiliar de transcrição local via faster-whisper
-├── utils.py             # Validadores de nomes de pessoas, organizações e utilitários
-├── vault_writer.py      # Fachada de compatibilidade para escrita no cofre Obsidian
-├── vault/               # Módulos especializados de escrita no cofre
+├── app.py                        # Interface web em Streamlit (processar, revisão, histórico)
+├── analyzer.py                   # Comunicação com Gemini, retries/backoff, Map-Reduce e Scout
+├── cache_local.py                # Cache local de respostas LLM
+├── calibre_catalogo.py           # Leitura e cache em snapshot do catálogo Calibre por biblioteca
+├── calibre_enriquecimento.py     # Cruzamento de obras citadas com o catálogo Calibre
+├── canonicalizer.py              # Resolução determinística e fuzzy match de entidades
+├── config.py                     # Configurações centralizadas, thresholds e bibliotecas Calibre
+├── extrator.py                   # Extração de metadados, legendas e fatiamento via yt-dlp/ffmpeg
+├── lote_processamento.py         # Classificação e estatísticas de processamento em lote
+├── main.py                       # CLI, menu interativo e orquestração do pipeline
+├── models.py                     # Esquemas Pydantic para Structured Outputs
+├── README.md                     # Documentação do projeto
+├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
+├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
+├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
+├── vault_writer.py               # Fachada de compatibilidade para escrita no cofre Obsidian
+├── vault/                        # Módulos especializados de escrita no cofre
 │   ├── __init__.py
-│   ├── core.py          # Orquestração central, YAML, diários e validação de links
-│   ├── entidades.py     # Notas de Pessoas, Organizações, Livros/Obras, Temas e Artefactos
-│   ├── videos.py        # Notas de vídeo e resolução de vídeos citados
-│   └── conferencias.py  # Palestras individuais, MOC e diário de conferências
-├── pyproject.toml       # Configuração do projeto, dependências e pytest
-├── scripts/             # Utilitários auxiliares fora do pipeline principal
+│   ├── core.py                   # Orquestração central, YAML, diários, Calibre e validação de links
+│   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre), Temas e Artefactos
+│   ├── videos.py                 # Notas de vídeo e resolução de vídeos citados
+│   └── conferencias.py           # Palestras individuais, MOC e diário de conferências
+├── pyproject.toml                # Configuração do projeto, dependências e pytest
+├── scripts/                      # Utilitários auxiliares fora do pipeline principal
 │   └── listar-modelos.py
-└── tests/               # Testes unitários e de integração
+└── tests/                        # Testes unitários e de integração
     ├── __init__.py
     ├── test_app.py
+    ├── test_app_ui.py
+    ├── test_cache_llm.py
+    ├── test_calibre_catalogo_fallback.py
     ├── test_cofre.py
     ├── test_conferencia_casos_limite.py
     ├── test_conferencia_fluxo_feliz.py
     ├── test_conferencia_sem_blocos.py
+    ├── test_enriquecimento_livros_citados.py
+    ├── test_estatisticas_lote.py
     ├── test_fallback.py
     ├── test_main_casos_limite.py
     ├── test_main_lista_split.py
@@ -125,6 +138,7 @@ Plaintext
     ├── test_regras_casos_limite.py
     ├── test_retry_transitorio.py
     ├── test_scout_prompt_regressao.py
+    ├── test_validacao_entidades.py
     ├── test_vault_writer.py
     ├── test_videos_citados.py
     └── test_videos_citados_em_conferencia.py
