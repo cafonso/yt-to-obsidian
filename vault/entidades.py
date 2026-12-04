@@ -16,6 +16,31 @@ from vault.core import (
 if TYPE_CHECKING:
     from vault.core import ObsidianVaultWriter
 
+def _chave_dedup(valor: str) -> str:
+    """Gera uma chave normalizada para eliminar duplicados equivalentes sem alterar o valor original."""
+    texto = valor.strip()
+    if texto.startswith("[[") and texto.endswith("]]"):
+        texto = texto[2:-2].strip()
+    texto = re.sub(r"[-–—]+", " ", texto)
+    texto = re.sub(r"\s+", " ", texto)
+    return texto.casefold()
+
+
+def _deduplicar_preservando_ordem(itens: Iterable[str]) -> List[str]:
+    """Remove duplicados com base em `_chave_dedup`, mantendo a primeira ocorrência."""
+    vistos: set[str] = set()
+    resultado: List[str] = []
+    for item in itens:
+        if not item or not item.strip():
+            continue
+        limpo = item.strip()
+        chave = _chave_dedup(limpo)
+        if not chave or chave in vistos:
+            continue
+        vistos.add(chave)
+        resultado.append(limpo)
+    return resultado
+
 
 def _extrair_itens_lista_yaml(frontmatter_texto: str, chave: str) -> List[str]:
     """Extrai valores de uma lista YAML simples (`chave:` ou `chave: []`) no frontmatter."""
@@ -48,8 +73,8 @@ def _fundir_lista_yaml_no_frontmatter(
     chave: str,
     novos_itens: Iterable[str],
 ) -> str:
-    """Funde `novos_itens` numa lista YAML existente dentro do frontmatter, preservando o resto."""
-    itens_limpos_novos = [i for i in novos_itens if i and i.strip()]
+    """Funde `novos_itens` numa lista YAML existente dentro do frontmatter, sem duplicados equivalentes."""
+    itens_limpos_novos = _deduplicar_preservando_ordem(novos_itens)
     if not itens_limpos_novos:
         return conteudo
 
@@ -58,9 +83,9 @@ def _fundir_lista_yaml_no_frontmatter(
         return conteudo
 
     fm_antigo = match_fm.group(1)
-    existentes = _extrair_itens_lista_yaml(fm_antigo, chave)
-    combinados = list(dict.fromkeys([*existentes, *itens_limpos_novos]))
-    if combinados == existentes:
+    existentes = _deduplicar_preservando_ordem(_extrair_itens_lista_yaml(fm_antigo, chave))
+    combinados = _deduplicar_preservando_ordem([*existentes, *itens_limpos_novos])
+    if combinados == _extrair_itens_lista_yaml(fm_antigo, chave):
         return conteudo
 
     novo_bloco = _yaml_lista(chave, combinados).rstrip("\n")
@@ -121,7 +146,9 @@ class EntidadesWriter:
 
         nome_ficheiro = f"{limpar_nome_ficheiro(pessoa.nome)}.md"
         caminho = self.core.pasta_pessoas / nome_ficheiro
-        obras_links = [f"[[{limpar_nome_ficheiro(o)}]]" for o in (obras or []) if o and o.strip()]
+        obras_links = [
+            f"[[{limpar_nome_ficheiro(o)}]]" for o in (obras or []) if o and o.strip()
+        ]
         aliases_limpos = [a.strip() for a in (aliases or []) if a and a.strip()]
 
         if not caminho.exists():
@@ -148,8 +175,12 @@ class EntidadesWriter:
             return
 
         conteudo_atual = caminho.read_text(encoding="utf-8")
-        conteudo_atual = _fundir_lista_yaml_no_frontmatter(conteudo_atual, "aliases", aliases_limpos)
-        conteudo_atual = _fundir_lista_yaml_no_frontmatter(conteudo_atual, "obras", obras_links)
+        conteudo_atual = _fundir_lista_yaml_no_frontmatter(
+            conteudo_atual, "aliases", aliases_limpos
+        )
+        conteudo_atual = _fundir_lista_yaml_no_frontmatter(
+            conteudo_atual, "obras", obras_links
+        )
 
         if video_link:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
@@ -209,7 +240,9 @@ class EntidadesWriter:
             return
 
         conteudo_atual = caminho.read_text(encoding="utf-8")
-        conteudo_atual = _fundir_lista_yaml_no_frontmatter(conteudo_atual, "aliases", aliases_limpos)
+        conteudo_atual = _fundir_lista_yaml_no_frontmatter(
+            conteudo_atual, "aliases", aliases_limpos
+        )
         conteudo_atual = _fundir_lista_yaml_no_frontmatter(
             conteudo_atual, "artefactos", artefactos_links
         )
@@ -239,7 +272,9 @@ class EntidadesWriter:
         tipo_lower = (obra.tipo or "livro").strip().lower()
 
         if not caminho.exists():
-            contexto_str = f"{_sanitizar_blockquote(obra.contexto)}\n\n" if obra.contexto else ""
+            contexto_str = (
+                f"{_sanitizar_blockquote(obra.contexto)}\n\n" if obra.contexto else ""
+            )
             autores_yaml = _yaml_lista("autores", autores_links)
             conteudo = (
                 "---\n"
@@ -318,8 +353,16 @@ class EntidadesWriter:
         fabricante_link = f"[[{limpar_nome_ficheiro(fabricante)}]]" if fabricante else ""
 
         if not caminho.exists():
-            descricao_str = f"{_sanitizar_blockquote(artefacto.descricao)}\n\n" if artefacto.descricao else ""
-            fab_yaml = f'fabricante: "{_escapar_yaml_str(fabricante_link)}"\n' if fabricante else "fabricante:\n"
+            descricao_str = (
+                f"{_sanitizar_blockquote(artefacto.descricao)}\n\n"
+                if artefacto.descricao
+                else ""
+            )
+            fab_yaml = (
+                f'fabricante: "{_escapar_yaml_str(fabricante_link)}"\n'
+                if fabricante
+                else "fabricante:\n"
+            )
             conteudo = (
                 "---\n"
                 "tipo: artefacto\n"

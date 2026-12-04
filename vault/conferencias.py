@@ -63,14 +63,27 @@ class ConferenciasWriter:
         video_id = dados_video.get("id")
         deep_link = f"https://youtu.be/{video_id}?t={sessao.segundos_inicio}" if video_id else dados_video.get("url")
 
+        from vault.entidades import _chave_dedup
+
         pessoas_validas, organizacoes_todas = self.core._extrair_entidades_base(
             analise.pessoas, analise.organizacoes
         )
 
+        chaves_obras = {
+            _chave_dedup(o.titulo)
+            for o in (analise.obras or [])
+            if getattr(o, "titulo", None) and _chave_dedup(o.titulo)
+        }
+        artefactos_filtrados = [
+            a
+            for a in (analise.artefactos or [])
+            if getattr(a, "nome", None) and _chave_dedup(a.nome) not in chaves_obras
+        ]
+
         pessoas_links = [f"[[{limpar_nome_ficheiro(p.nome)}]]" for p in pessoas_validas]
         obras_links = [f"[[{limpar_nome_ficheiro(o.titulo)}]]" for o in analise.obras]
         temas_links = [f"[[{limpar_nome_ficheiro(t)}]]" for t in analise.temas]
-        artefactos_links = [f"[[{limpar_nome_ficheiro(a.nome)}]]" for a in analise.artefactos]
+        artefactos_links = [f"[[{limpar_nome_ficheiro(a.nome)}]]" for a in artefactos_filtrados]
         organizacoes_links = [f"[[{limpar_nome_ficheiro(o)}]]" for o in organizacoes_todas]
 
         orador_fmt = (
@@ -159,9 +172,9 @@ class ConferenciasWriter:
             for p in pessoas_validas:
                 nota += f"- **[[{limpar_nome_ficheiro(p.nome)}]]**: {p.papel_ou_bio}\n"
 
-        if analise.artefactos:
+        if artefactos_filtrados:
             nota += "\n---\n\n## 🧩 Artefactos & Ferramentas\n"
-            for a in analise.artefactos:
+            for a in artefactos_filtrados:
                 fab = f" — _{a.fabricante_ou_autor}_" if a.fabricante_ou_autor else ""
                 desc = f": {a.descricao}" if a.descricao else ""
                 nota += f"- **[[{limpar_nome_ficheiro(a.nome)}]]** (`{a.subtipo}`){fab}{desc}\n"
