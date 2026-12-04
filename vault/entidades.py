@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
-
+from pathlib import Path
 import config
 from calibre_enriquecimento import EnriquecimentoLivro
 from models import ArtefactoIA, ObraCitada, PessoaMencionada
@@ -22,9 +22,10 @@ def _chave_dedup(valor: str) -> str:
     texto = valor.strip()
     if texto.startswith("[[") and texto.endswith("]]"):
         texto = texto[2:-2].strip()
+    texto = re.sub(r"\s*\([^)]*\)", "", texto)
     texto = re.sub(r"[-–—]+", " ", texto)
     texto = re.sub(r"\s+", " ", texto)
-    return texto.casefold()
+    return texto.casefold().strip()
 
 
 def _deduplicar_preservando_ordem(itens: Iterable[str]) -> List[str]:
@@ -108,12 +109,21 @@ def _fundir_lista_yaml_no_frontmatter(
         "\n" + conteudo[inicio_resto:].lstrip("\n") if conteudo[inicio_resto:] else ""
     )
 
+def _gerar_link_obsidian(caminho_ficheiro: str | Path, titulo: str) -> str:
+    uri = Path(caminho_ficheiro).resolve().as_uri()
+    return f"[{titulo}](<{uri}>)"
+    
+def _rotulo_formato(caminho_ficheiro: str | Path) -> str:
+    ext = Path(caminho_ficheiro).suffix.lstrip(".").upper()
+    return f" `[{ext}]`" if ext else ""
+        
 
 class EntidadesWriter:
     """Responsável pela criação e atualização das notas atómicas de entidades no cofre."""
 
     def __init__(self, core: ObsidianVaultWriter):
         self.core = core
+
 
     def _formatar_bloco_calibre(self, enriquecimento: EnriquecimentoLivro | None) -> str:
         if enriquecimento is None:
@@ -136,7 +146,8 @@ class EntidadesWriter:
             )
             caminho_lv = livro.caminho_ficheiro() if hasattr(livro, "caminho_ficheiro") else None
             if caminho_lv:
-                linha_lv += f" (`{caminho_lv}`)"
+                link_lv = _gerar_link_obsidian(caminho_lv, "Abrir ficheiro")
+                linha_lv += f" — {link_lv}{_rotulo_formato(caminho_lv)}"
             linhas.append(linha_lv)
         elif estado == "ambiguo" and candidatos:
             nomes_cand = ", ".join(
@@ -156,12 +167,12 @@ class EntidadesWriter:
                     continue
                 caminho_o = lv.caminho_ficheiro() if hasattr(lv, "caminho_ficheiro") else None
                 if caminho_o:
-                    linhas.append(f"  - {titulo_o} (`{caminho_o}`)")
+                    link_o = _gerar_link_obsidian(caminho_o, "Abrir")
+                    linhas.append(f"  - {titulo_o} — {link_o}{_rotulo_formato(caminho_o)}")
                 else:
                     linhas.append(f"  - {titulo_o}")
 
         return "\n".join(linhas) + "\n"
-
     def ligar_fabricante(self, fabricante: str, artefacto_nome: str, video_link: str) -> None:
         """Cria ou atualiza a nota adequada para o fabricante de um artefacto."""
         if not fabricante or not fabricante.strip():
