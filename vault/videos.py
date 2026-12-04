@@ -96,6 +96,7 @@ class VideosWriter:
         dados_video: Dict[str, Any],
         analise: AnaliseVideo,
         data_leitura: str | None = None,
+        enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> Path:
         """Cria a nota principal do vídeo e dispara a criação/atualização de todas as entidades conectadas."""
         if not data_leitura:
@@ -264,6 +265,8 @@ class VideosWriter:
             organizacoes_todas=organizacoes_todas,
             artefactos=analise.artefactos,
             videos_citados=videos_citados,
+            enriquecimentos_obras=enriquecimentos_obras,
+            
         )
 
         return caminho_video

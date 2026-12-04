@@ -66,3 +66,9 @@ repomix*.*
 # a_fazer
 a_fazer/
 
+# Calibre (cache, exploração e rascunhos locais)
+.cache/
+diffs.txt
+calibre_integracao.py
+explorar_calibre.py
+

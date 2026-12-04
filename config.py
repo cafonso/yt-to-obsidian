@@ -92,3 +92,28 @@ CACHE_ATIVO = os.environ.get("CACHE_ATIVO", "1") == "1"
 CACHE_DIR_NAME = os.environ.get("CACHE_DIR_NAME", ".cache_llm")
 CACHE_VERSAO = os.environ.get("CACHE_VERSAO", "v1")
 
+from dataclasses import dataclass
+
+# ---------------------------------------------------------------------------
+# Integração com Calibre (catálogo em cache por biblioteca)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class BibliotecaCalibreConfig:
+    nome: str
+    caminho: Path
+    url_nome: str = ""
+
+
+BIBLIOTECA_CALIBRE_PADRAO = BibliotecaCalibreConfig(
+    nome="Principal",
+    caminho=Path(os.environ.get("CALIBRE_LIBRARY_PATH", r"D:\Biblioteca de Calibre")),
+    url_nome=os.environ.get("CALIBRE_LIBRARY_URL_NAME", ""),
+)
+
+# Podes acrescentar outras bibliotecas aqui para alternar rapidamente em main.py / app.py
+BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = [
+    BIBLIOTECA_CALIBRE_PADRAO,
+]
+
+# Pasta .cache relativa à pasta de onde a aplicação é executada (sobreponível em main.py / app.py)
+PASTA_CACHE_CALIBRE_PADRAO = Path(os.environ.get("CALIBRE_CACHE_DIR", ".cache"))

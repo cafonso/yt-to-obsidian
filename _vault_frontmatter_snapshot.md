@@ -15,8 +15,14 @@ obras:
 
 > {pessoa.papel_ou_bio}
 
+> Nota de desenho futuro: quando um autor constar na biblioteca Calibre, pode
+> incluir uma secção com as obras disponíveis (ligação `calibre://...` e
+> `[[Nota da Obra]]` se existir no vault).
+
 ### 📚 Obras Relacionadas:
 - [[obra_1]]
+> Nota de desenho futuro: secção comum para ligação ao Calibre (quando
+> aplicável) e ligação `[[Pessoa]]` para o autor caso exista nota do mesmo.
 
 ### 📹 Mencionada nos Vídeos:
 - {video_link}

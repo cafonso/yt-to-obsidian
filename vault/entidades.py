@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Iterable, List
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 import config
+from calibre_enriquecimento import EnriquecimentoLivro
 from models import ArtefactoIA, ObraCitada, PessoaMencionada
 from utils import eh_nome_valido_pessoa, eh_organizacao
 from vault.core import (
@@ -113,6 +114,53 @@ class EntidadesWriter:
 
     def __init__(self, core: ObsidianVaultWriter):
         self.core = core
+
+    def _formatar_bloco_calibre(self, enriquecimento: EnriquecimentoLivro | None) -> str:
+        if enriquecimento is None:
+            return ""
+
+        estado = getattr(enriquecimento, "estado", "nao_encontrado")
+        livro = getattr(enriquecimento, "livro", None)
+        candidatos = getattr(enriquecimento, "candidatos", None) or []
+        outros = getattr(enriquecimento, "outros_livros_autor", None) or []
+
+        if estado == "nao_encontrado" and not outros:
+            return ""
+
+        linhas = ["### 📚 Calibre"]
+        if estado == "encontrado" and livro is not None:
+            autores_lv = ", ".join(getattr(livro, "autores", None) or [])
+            titulo_lv = getattr(livro, "titulo", "") or ""
+            linha_lv = f"- **No catálogo:** {titulo_lv}" + (
+                f" — _{autores_lv}_" if autores_lv else ""
+            )
+            caminho_lv = livro.caminho_ficheiro() if hasattr(livro, "caminho_ficheiro") else None
+            if caminho_lv:
+                linha_lv += f" (`{caminho_lv}`)"
+            linhas.append(linha_lv)
+        elif estado == "ambiguo" and candidatos:
+            nomes_cand = ", ".join(
+                getattr(c, "titulo", "") for c in candidatos if getattr(c, "titulo", "")
+            )
+            linhas.append(
+                f"- **Correspondência ambígua no catálogo:** {nomes_cand or 'ver Calibre'}"
+            )
+        else:
+            linhas.append("- **No catálogo:** Obra não encontrada no Calibre")
+
+        if outros:
+            linhas.append("- **Outros livros do autor no Calibre:**")
+            for lv in outros:
+                titulo_o = getattr(lv, "titulo", "") or ""
+                if not titulo_o:
+                    continue
+                caminho_o = lv.caminho_ficheiro() if hasattr(lv, "caminho_ficheiro") else None
+                if caminho_o:
+                    linhas.append(f"  - {titulo_o} (`{caminho_o}`)")
+                else:
+                    linhas.append(f"  - {titulo_o}")
+
+        return "\n".join(linhas) + "\n"
 
     def ligar_fabricante(self, fabricante: str, artefacto_nome: str, video_link: str) -> None:
         """Cria ou atualiza a nota adequada para o fabricante de um artefacto."""
@@ -258,7 +306,12 @@ class EntidadesWriter:
 
         self.core._escrever_atomico(caminho, conteudo_atual)
 
-    def salvar_ou_atualizar_obra(self, obra: ObraCitada, video_link: str) -> None:
+    def salvar_ou_atualizar_obra(
+        self,
+        obra: ObraCitada,
+        video_link: str,
+        enriquecimento: EnriquecimentoLivro | None = None,
+    ) -> None:
         """Cria ou atualiza a nota de um livro ou artigo com merge seguro e escrita atómica."""
         if not obra or not obra.titulo or not obra.titulo.strip():
             return
@@ -308,6 +361,21 @@ class EntidadesWriter:
                 papel_ou_bio=f"Autor(a) da obra [[{limpar_nome_ficheiro(obra.titulo)}]].",
             )
             self.salvar_ou_atualizar_pessoa(autor_pessoa, video_link, [obra.titulo])
+
+        bloco_calibre = self._formatar_bloco_calibre(enriquecimento)
+        if bloco_calibre:
+            conteudo_atual = caminho.read_text(encoding="utf-8")
+            texto_bloco = "\n\n" + bloco_calibre.rstrip()
+            if "### 📚 Calibre" in conteudo_atual:
+                conteudo_atual = re.sub(
+                    r"(?ms)\n?### 📚 Calibre\n[\s\S]*?(?=\n### |\Z)",
+                    lambda _m, subst=texto_bloco: subst,
+                    conteudo_atual,
+                    count=1,
+                )
+            else:
+                conteudo_atual = conteudo_atual.rstrip() + "\n\n" + bloco_calibre
+            self.core._escrever_atomico(caminho, conteudo_atual)
 
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str) -> None:
         """Cria ou atualiza uma nota de tema com os vídeos associados e escrita atómica."""

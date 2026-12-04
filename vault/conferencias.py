@@ -41,6 +41,7 @@ class ConferenciasWriter:
         analise: PalestraAnalise,
         data_leitura: str | None = None,
         historico: Optional[Dict[str, Any]] = None,
+        enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> Path:
         """Cria uma nota atómica dedicada a uma palestra individual dentro da subpasta da conferência."""
         if not data_leitura:
@@ -227,6 +228,7 @@ class ConferenciasWriter:
             organizacoes_todas=organizacoes_todas,
             artefactos=analise.artefactos,
             videos_citados=videos_citados,
+            enriquecimentos_obras=enriquecimentos_obras,
         )
 
         return caminho_palestra

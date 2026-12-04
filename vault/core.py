@@ -219,6 +219,12 @@ class ObsidianVaultWriter:
         self.videos = VideosWriter(self)
         self.conferencias = ConferenciasWriter(self)
 
+        logger.info(
+            "Vault inicializado | vault_path=%s | pasta_videos=%s",
+            self.vault_path.resolve(),
+            self.pasta_videos.resolve(),
+        )
+
     # ------------------------------------------------------------------
     # Helpers partilhados
     # ------------------------------------------------------------------
@@ -297,6 +303,35 @@ class ObsidianVaultWriter:
             {*[o.strip() for o in organizacoes if o and o.strip()], *organizacoes_extra}
         )
         return pessoas_validas, organizacoes_todas
+        
+    def _resolver_enriquecimentos_obras(
+        self,
+        obras: List[ObraCitada],
+        pessoas: List[PessoaMencionada] | None = None,
+    ) -> Optional[Dict[str, Any]]:
+        if not obras:
+            return None
+        try:
+            from calibre_catalogo import BIBLIOTECA_PADRAO, obter_catalogo_calibre, resolver_caminho_catalogo_cache
+            from calibre_enriquecimento import enriquecer_livros_citados
+
+            snapshot = resolver_caminho_catalogo_cache(BIBLIOTECA_PADRAO)
+            catalogo = obter_catalogo_calibre(snapshot_path=snapshot, biblioteca_path=BIBLIOTECA_PADRAO)
+            resultados = enriquecer_livros_citados(
+                catalogo=catalogo,
+                obras_citadas=obras,
+                pessoas_mencionadas=None,
+            )
+            mapa: Dict[str, Any] = {}
+            for item in resultados:
+                chave = (getattr(item, "titulo_citado", "") or "").strip().casefold()
+                if chave and chave not in mapa:
+                    mapa[chave] = item
+            return mapa or None
+        except Exception as exc:
+            logger.warning("Enriquecimento Calibre ignorado por erro: %s", exc)
+            return None
+            
 
     def _persistir_entidades_relacionadas(
         self,
@@ -307,14 +342,17 @@ class ObsidianVaultWriter:
         organizacoes_todas: List[str],
         artefactos: List[ArtefactoIA],
         videos_citados: Optional[List[VideoCitado]] = None,
+        enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Cria/atualiza todas as notas atómicas ligadas a um vídeo ou palestra."""
         for p in pessoas_validas:
             obras_desta_pessoa = [o.titulo for o in obras if p.nome in o.autores]
             self.salvar_ou_atualizar_pessoa(p, nota_wikilink, obras_desta_pessoa)
 
+        mapa_obras = enriquecimentos_obras or {}
         for o in obras:
-            self.salvar_ou_atualizar_obra(o, nota_wikilink)
+            chave = (o.titulo or "").strip().casefold()
+            self.salvar_ou_atualizar_obra(o, nota_wikilink, enriquecimento=mapa_obras.get(chave))
 
         for t in temas:
             self.salvar_ou_atualizar_tema(t, nota_wikilink)
@@ -418,8 +456,8 @@ class ObsidianVaultWriter:
     ):
         self.entidades.salvar_ou_atualizar_organizacao(nome, video_link, artefactos_relacionados)
 
-    def salvar_ou_atualizar_obra(self, obra: ObraCitada, video_link: str):
-        self.entidades.salvar_ou_atualizar_obra(obra, video_link)
+    def salvar_ou_atualizar_obra(self, obra: ObraCitada, video_link: str, enriquecimento: Optional[Any] = None,):
+        self.entidades.salvar_ou_atualizar_obra(obra, video_link, enriquecimento=enriquecimento,)
 
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str):
         self.entidades.salvar_ou_atualizar_tema(tema, video_link)
@@ -445,8 +483,22 @@ class ObsidianVaultWriter:
     ) -> tuple[str, List[str]]:
         return self.videos.renderizar_seccao_videos_citados(videos_citados, historico)
 
-    def salvar_video(self, dados_video: Dict[str, Any], analise: AnaliseVideo, data_leitura: str = None) -> Path:
-        return self.videos.salvar_video(dados_video, analise, data_leitura)
+    def salvar_video(self, dados_video: Dict[str, Any], analise: AnaliseVideo, 
+        data_leitura: str = None, enriquecimentos_obras: 
+        Optional[Dict[str, Any]] = None,
+    ) -> Path:
+        if enriquecimentos_obras is None:
+            enriquecimentos_obras = self._resolver_enriquecimentos_obras(
+                getattr(analise, "obras", []) or [],
+                getattr(analise, "pessoas", []) or [],
+            )
+        return self.videos.salvar_video(
+            dados_video,
+            analise,
+            data_leitura,
+            enriquecimentos_obras=enriquecimentos_obras,
+        )
+        
 
     # ------------------------------------------------------------------
     # Delegação: Conferências
@@ -463,9 +515,21 @@ class ObsidianVaultWriter:
         analise: PalestraAnalise,
         data_leitura: str = None,
         historico: Optional[Dict[str, Any]] = None,
+        enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> Path:
+        if enriquecimentos_obras is None:
+            enriquecimentos_obras = self._resolver_enriquecimentos_obras(
+                getattr(analise, "obras", []) or [],
+                getattr(analise, "pessoas", []) or [],
+            )
         return self.conferencias.salvar_palestra_conferencia(
-            dados_video, agenda, sessao, analise, data_leitura, historico
+            dados_video,
+            agenda,
+            sessao,
+            analise,
+            data_leitura,
+            historico,
+            enriquecimentos_obras=enriquecimentos_obras,
         )
 
     def salvar_ou_atualizar_moc_conferencia(
