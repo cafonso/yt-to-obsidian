@@ -136,3 +136,60 @@ def test_bloco_calibre_inclui_link_calibre_e_fallback_file(tmp_path, monkeypatch
     assert "[Abrir no Calibre](<calibre://show-book/Principal/10>)" in nota_livro
     assert "[Abrir ficheiro](<file:///" in nota_livro
     assert "`[EPUB]`" in nota_livro
+
+
+def test_main_resolver_biblioteca_calibre_por_nome_e_caminho(tmp_path, monkeypatch):
+    import main
+
+    bib_sec = config.BibliotecaCalibreConfig(
+        nome="Tecnica",
+        caminho=tmp_path / "BibTecnica",
+        url_nome="Tecnica",
+    )
+    monkeypatch.setattr(
+        config,
+        "BIBLIOTECAS_CALIBRE_CONHECIDAS",
+        [config.BIBLIOTECA_CALIBRE_PADRAO, bib_sec],
+    )
+
+    assert main._resolver_biblioteca_calibre(None) == config.BIBLIOTECA_CALIBRE_PADRAO
+    assert main._resolver_biblioteca_calibre("tecnica") == bib_sec
+
+    outra_pasta = tmp_path / "OutraBib"
+    resolvida = main._resolver_biblioteca_calibre(str(outra_pasta))
+    assert resolvida.caminho == outra_pasta
+    assert resolvida.nome == "OutraBib"
+    assert resolvida.url_nome == "OutraBib"
+
+
+def test_menu_interativo_opcao8_muda_biblioteca_calibre(tmp_path, monkeypatch):
+    import main
+
+    bib_sec = config.BibliotecaCalibreConfig(
+        nome="Tecnica",
+        caminho=tmp_path / "BibTecnica",
+        url_nome="Tecnica",
+    )
+    monkeypatch.setattr(
+        config,
+        "BIBLIOTECAS_CALIBRE_CONHECIDAS",
+        [config.BIBLIOTECA_CALIBRE_PADRAO, bib_sec],
+    )
+
+    writers_criados = []
+    monkeypatch.setattr(main, "YouTubeExtractor", lambda *a, **kw: object())
+    monkeypatch.setattr(main, "VideoAnalyzer", lambda *a, **kw: object())
+    monkeypatch.setattr(
+        main,
+        "ObsidianVaultWriter",
+        lambda vault, **kw: writers_criados.append(kw.get("biblioteca_calibre")) or object(),
+    )
+
+    entradas = iter(["8", "2", "0"])
+    monkeypatch.setattr("builtins.input", lambda _="": next(entradas))
+
+    main.menu_interativo(vault_path=str(tmp_path / "vault"))
+
+    assert len(writers_criados) == 2
+    assert writers_criados[0] == config.BIBLIOTECA_CALIBRE_PADRAO
+    assert writers_criados[1] == bib_sec

@@ -427,18 +427,43 @@ def limpar_cache_local(cache: CacheLocalLLM, confirmar: bool = True) -> None:
     print(f"✓ Cache limpo ({removidos} ficheiro(s) removido(s)).")
 
 
-def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = False) -> None:
+def _resolver_biblioteca_calibre(
+    valor: Optional[str] = None,
+) -> config.BibliotecaCalibreConfig:
+    """Resolve uma biblioteca Calibre por nome conhecido ou caminho de pasta."""
+    if not valor or not valor.strip():
+        return config.BIBLIOTECA_CALIBRE_PADRAO
+
+    termo = valor.strip()
+    termo_cf = termo.casefold()
+    for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS:
+        if bib.nome.casefold() == termo_cf:
+            return bib
+
+    caminho = Path(termo)
+    nome = caminho.name or str(caminho)
+    return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
+
+
+def menu_interativo(
+    vault_path: str,
+    sem_cache: bool = False,
+    so_cache: bool = False,
+    biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
+) -> None:
     global logger
+    bib_calibre = biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
     cache = _criar_cache_local(vault_path, sem_cache=sem_cache, so_cache=so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=vault_path, cache=cache)
-    writer = ObsidianVaultWriter(vault_path)
+    writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
 
     while True:
         print("\n" + "=" * 50)
         print("🧠 YOUTUBE TO OBSIDIAN KNOWLEDGE GRAPH")
         print("=" * 50)
         print(f"📂 Cofre Atual: {os.path.abspath(vault_path)}")
+        print(f"📚 Biblioteca Calibre: {bib_calibre.nome} ({bib_calibre.caminho})")
         print("1. Processar 1 vídeo por URL (respeita histórico)")
         print("2. Processar lista de vídeos (lista_de_videos.txt)")
         print("3. Processar outro ficheiro de links")
@@ -446,6 +471,7 @@ def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = F
         print("5. Ver fila de revisão de canonicalização (revisao.md)")
         print("6. Ver configuração da canonicalização")
         print("7. Ver / limpar cache local de respostas LLM")
+        print("8. Mudar biblioteca do Calibre")
         print("0. Sair")
         print("=" * 50)
 
@@ -489,7 +515,7 @@ def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = F
                 try:
                     logger = configurar_logging(novo_vault)
                     vault_path = novo_vault
-                    writer = ObsidianVaultWriter(vault_path)
+                    writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
                     cache = _criar_cache_local(vault_path, sem_cache=sem_cache, so_cache=so_cache)
                     if "analyzer" in locals() and analyzer is not None:
                         analyzer.vault_path = Path(vault_path)
@@ -504,6 +530,24 @@ def menu_interativo(vault_path: str, sem_cache: bool = False, so_cache: bool = F
         elif opcao == "7":
             mostrar_estatisticas_cache(cache)
             limpar_cache_local(cache, confirmar=True)
+        elif opcao == "8":
+            conhecidas = config.BIBLIOTECAS_CALIBRE_CONHECIDAS
+            if conhecidas:
+                print("\nBibliotecas conhecidas:")
+                for idx, bib in enumerate(conhecidas, start=1):
+                    print(f"  {idx}. {bib.nome} ({bib.caminho})")
+            escolha = input(
+                "\nNúmero, nome ou caminho da biblioteca Calibre (Enter mantém atual): "
+            ).strip()
+            if escolha:
+                if escolha.isdigit() and 1 <= int(escolha) <= len(conhecidas):
+                    bib_calibre = conhecidas[int(escolha) - 1]
+                else:
+                    bib_calibre = _resolver_biblioteca_calibre(escolha)
+                writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
+                print(
+                    f"✓ Biblioteca Calibre atualizada para: {bib_calibre.nome} ({bib_calibre.caminho})"
+                )
         elif opcao == "0":
             print("\nAté breve!")
             break
@@ -517,6 +561,12 @@ def main() -> None:
     parser.add_argument("url", nargs="?", help="URL do vídeo do YouTube a processar")
     parser.add_argument("--lista", "-l", help="Caminho para ficheiro .txt com lista de URLs")
     parser.add_argument("--vault", "-v", default=DEFAULT_VAULT_PATH, help="Caminho para a pasta do Vault do Obsidian")
+    parser.add_argument(
+        "--calibre",
+        "-c",
+        default=None,
+        help="Nome (de BIBLIOTECAS_CALIBRE_CONHECIDAS) ou caminho da biblioteca Calibre",
+    )
     parser.add_argument("--forcar", "-f", action="store_true", help="Forçar reprocessamento mesmo se já estiver no histórico")
     parser.add_argument("--split", action="store_true", help="Forçar modo conferência (dividir em notas por palestra)")
     parser.add_argument("--unico", action="store_true", help="Forçar nota única consolidada mesmo se for vídeo longo")
@@ -531,10 +581,11 @@ def main() -> None:
         except Exception:
             pass
 
+    bib_calibre = _resolver_biblioteca_calibre(args.calibre)
     cache = _criar_cache_local(args.vault, sem_cache=args.sem_cache, so_cache=args.so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=args.vault, cache=cache)
-    writer = ObsidianVaultWriter(args.vault)
+    writer = ObsidianVaultWriter(args.vault, biblioteca_calibre=bib_calibre)
 
     modo_conf = "split" if args.split else ("unico" if args.unico else None)
 
@@ -564,7 +615,12 @@ def main() -> None:
             modo_conferencia=modo_conf,
         )
     else:
-        menu_interativo(args.vault)
+        menu_interativo(
+            args.vault,
+            sem_cache=args.sem_cache,
+            so_cache=args.so_cache,
+            biblioteca_calibre=bib_calibre,
+        )
 
 
 if __name__ == "__main__":

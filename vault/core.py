@@ -191,13 +191,19 @@ def _extrair_seccoes_manuais(conteudo: str) -> List[str]:
 class ObsidianVaultWriter:
     """Orquestrador central de escrita no Obsidian, delegando por domínio para especialistas."""
 
-    def __init__(self, vault_path: str = config.DEFAULT_VAULT_PATH, validar_links: bool = True):
+    def __init__(
+        self,
+        vault_path: str = config.DEFAULT_VAULT_PATH,
+        validar_links: bool = True,
+        biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
+    ):
         from vault.conferencias import ConferenciasWriter
         from vault.entidades import EntidadesWriter
         from vault.videos import VideosWriter
 
         self.vault_path = Path(vault_path)
         self.validar_links = validar_links
+        self.biblioteca_calibre = biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
         self.pasta_videos = self.vault_path / config.PASTA_VIDEOS
         self.pasta_pessoas = self.vault_path / config.PASTA_PESSOAS
         self.pasta_livros = self.vault_path / config.PASTA_LIVROS
@@ -315,7 +321,7 @@ class ObsidianVaultWriter:
             from calibre_catalogo import obter_catalogo_calibre, resolver_caminho_catalogo_cache
             from calibre_enriquecimento import enriquecer_livros_citados
 
-            bib = config.BIBLIOTECA_CALIBRE_PADRAO
+            bib = self.biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
             snapshot = resolver_caminho_catalogo_cache(
                 biblioteca_path=bib.caminho,
                 nome_biblioteca=bib.nome,

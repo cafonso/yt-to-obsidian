@@ -49,6 +49,34 @@ with st.sidebar:
         value=str(config.DEFAULT_VAULT_PATH),
     )
 
+    opcoes_calibre = [
+        f"{bib.nome} ({bib.caminho})" for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS
+    ]
+    opcoes_calibre.append("Outro caminho...")
+    escolha_calibre = st.selectbox(
+        "Biblioteca Calibre",
+        options=opcoes_calibre,
+        index=0,
+    )
+    if escolha_calibre == "Outro caminho...":
+        caminho_calibre_custom = st.text_input(
+            "Caminho da biblioteca Calibre",
+            value=str(config.BIBLIOTECA_CALIBRE_PADRAO.caminho),
+        ).strip()
+        if caminho_calibre_custom:
+            caminho_cb = Path(caminho_calibre_custom)
+            nome_cb = caminho_cb.name or str(caminho_cb)
+            biblioteca_calibre = config.BibliotecaCalibreConfig(
+                nome=nome_cb,
+                caminho=caminho_cb,
+                url_nome=nome_cb,
+            )
+        else:
+            biblioteca_calibre = config.BIBLIOTECA_CALIBRE_PADRAO
+    else:
+        idx_calibre = opcoes_calibre.index(escolha_calibre)
+        biblioteca_calibre = config.BIBLIOTECAS_CALIBRE_CONHECIDAS[idx_calibre]
+
     data_leitura = st.date_input(
         "Data de Leitura (Diário)",
         value=datetime.date.today(),
@@ -85,6 +113,7 @@ with st.sidebar:
     st.divider()
     st.caption(f"Modelo principal: `{config.MODELO_GEMINI}`")
     st.caption(f"Fallback: `{config.FALLBACK_MODEL}`")
+    st.caption(f"Calibre: `{biblioteca_calibre.nome}`")
 
 
 # ==============================================================================
@@ -139,7 +168,11 @@ with tab_processar:
 
                 extrator = YouTubeExtractor()
                 analyzer = VideoAnalyzer(vault_path=vault_path)
-                writer = ObsidianVaultWriter(vault_path, validar_links=validar_links)
+                writer = ObsidianVaultWriter(
+                    vault_path,
+                    validar_links=validar_links,
+                    biblioteca_calibre=biblioteca_calibre,
+                )
 
                 stream_logs = StreamlitLogStream(log_area)
                 data_leitura_iso = data_leitura.isoformat()

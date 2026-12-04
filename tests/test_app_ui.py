@@ -132,8 +132,8 @@ def _carregar_app_com_fakes(
             self.estado_pipeline = _FakeEstadoPipeline()
 
     class _FakeWriter:
-        def __init__(self, vault_path, validar_links=True):
-            pass
+        def __init__(self, vault_path, validar_links=True, biblioteca_calibre=None):
+            self.biblioteca_calibre = biblioteca_calibre
 
     monkeypatch.setattr("extrator.YouTubeExtractor", _FakeExtractor)
     monkeypatch.setattr("analyzer.VideoAnalyzer", _FakeAnalyzer)
