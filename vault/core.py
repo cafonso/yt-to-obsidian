@@ -312,15 +312,24 @@ class ObsidianVaultWriter:
         if not obras:
             return None
         try:
-            from calibre_catalogo import BIBLIOTECA_PADRAO, obter_catalogo_calibre, resolver_caminho_catalogo_cache
+            from calibre_catalogo import obter_catalogo_calibre, resolver_caminho_catalogo_cache
             from calibre_enriquecimento import enriquecer_livros_citados
 
-            snapshot = resolver_caminho_catalogo_cache(BIBLIOTECA_PADRAO)
-            catalogo = obter_catalogo_calibre(snapshot_path=snapshot, biblioteca_path=BIBLIOTECA_PADRAO)
+            bib = config.BIBLIOTECA_CALIBRE_PADRAO
+            snapshot = resolver_caminho_catalogo_cache(
+                biblioteca_path=bib.caminho,
+                nome_biblioteca=bib.nome,
+                cache_dir=config.PASTA_CACHE_CALIBRE_PADRAO,
+            )
+            catalogo = obter_catalogo_calibre(
+                snapshot_path=snapshot,
+                biblioteca_path=bib.caminho,
+                biblioteca_url_nome=bib.url_nome,
+            )
             resultados = enriquecer_livros_citados(
                 catalogo=catalogo,
                 obras_citadas=obras,
-                pessoas_mencionadas=None,
+                pessoas_mencionadas=pessoas,
             )
             mapa: Dict[str, Any] = {}
             for item in resultados:

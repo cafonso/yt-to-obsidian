@@ -125,6 +125,20 @@ class EntidadesWriter:
         self.core = core
 
 
+    @staticmethod
+    def _formatar_links_calibre(livro: Any, rotulo_ficheiro: str = "Abrir ficheiro") -> str:
+        """Formata links `calibre://` (se `biblioteca_url_nome` existir) e `file://` de um livro."""
+        partes: List[str] = []
+        url_nome = (getattr(livro, "biblioteca_url_nome", "") or "").strip()
+        if url_nome and hasattr(livro, "url_mostrar"):
+            partes.append(f"[Abrir no Calibre](<{livro.url_mostrar()}>)")
+
+        caminho = livro.caminho_ficheiro() if hasattr(livro, "caminho_ficheiro") else None
+        if caminho:
+            partes.append(f"{_gerar_link_obsidian(caminho, rotulo_ficheiro)}{_rotulo_formato(caminho)}")
+
+        return " · ".join(partes)
+
     def _formatar_bloco_calibre(self, enriquecimento: EnriquecimentoLivro | None) -> str:
         if enriquecimento is None:
             return ""
@@ -144,10 +158,9 @@ class EntidadesWriter:
             linha_lv = f"- **No catálogo:** {titulo_lv}" + (
                 f" — _{autores_lv}_" if autores_lv else ""
             )
-            caminho_lv = livro.caminho_ficheiro() if hasattr(livro, "caminho_ficheiro") else None
-            if caminho_lv:
-                link_lv = _gerar_link_obsidian(caminho_lv, "Abrir ficheiro")
-                linha_lv += f" — {link_lv}{_rotulo_formato(caminho_lv)}"
+            links_lv = self._formatar_links_calibre(livro, "Abrir ficheiro")
+            if links_lv:
+                linha_lv += f" — {links_lv}"
             linhas.append(linha_lv)
         elif estado == "ambiguo" and candidatos:
             nomes_cand = ", ".join(
@@ -165,10 +178,9 @@ class EntidadesWriter:
                 titulo_o = getattr(lv, "titulo", "") or ""
                 if not titulo_o:
                     continue
-                caminho_o = lv.caminho_ficheiro() if hasattr(lv, "caminho_ficheiro") else None
-                if caminho_o:
-                    link_o = _gerar_link_obsidian(caminho_o, "Abrir")
-                    linhas.append(f"  - {titulo_o} — {link_o}{_rotulo_formato(caminho_o)}")
+                links_o = self._formatar_links_calibre(lv, "Abrir")
+                if links_o:
+                    linhas.append(f"  - {titulo_o} — {links_o}")
                 else:
                     linhas.append(f"  - {titulo_o}")
 

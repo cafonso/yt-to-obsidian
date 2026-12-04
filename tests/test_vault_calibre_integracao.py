@@ -1,0 +1,138 @@
+import json
+import time
+from pathlib import Path
+
+import config
+from models import AnaliseVideo, ObraCitada, PessoaMencionada
+from vault_writer import ObsidianVaultWriter
+
+
+def _escrever_snapshot(snapshot: Path, livros: list[dict]) -> None:
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text(
+        json.dumps({"gerado_em": time.time(), "livros": livros}),
+        encoding="utf-8",
+    )
+
+
+def test_resolver_enriquecimentos_usa_config_e_pessoas_mencionadas(tmp_path, monkeypatch):
+    bib_dir = tmp_path / "MinhaBiblioteca"
+    bib_dir.mkdir()
+    cache_dir = tmp_path / "cache_calibre"
+
+    monkeypatch.setattr(
+        config,
+        "BIBLIOTECA_CALIBRE_PADRAO",
+        config.BibliotecaCalibreConfig(
+            nome="MinhaBib",
+            caminho=bib_dir,
+            url_nome="MinhaBib",
+        ),
+    )
+    monkeypatch.setattr(config, "PASTA_CACHE_CALIBRE_PADRAO", cache_dir)
+
+    from calibre_catalogo import resolver_caminho_catalogo_cache
+
+    snapshot = resolver_caminho_catalogo_cache(
+        biblioteca_path=bib_dir,
+        nome_biblioteca="MinhaBib",
+        cache_dir=cache_dir,
+    )
+    epub_path = bib_dir / "Paul Halpern" / "Synchronicity (2).epub"
+    epub_path.parent.mkdir(parents=True, exist_ok=True)
+    epub_path.write_text("dummy", encoding="utf-8")
+    _escrever_snapshot(
+        snapshot,
+        [
+            {
+                "book_id": 2,
+                "titulo": "Synchronicity",
+                "autores": ["Paul Halpern"],
+                "ficheiros": [str(epub_path)],
+                "formatos": ["EPUB"],
+            }
+        ],
+    )
+
+    writer = ObsidianVaultWriter(str(tmp_path / "vault"), validar_links=False)
+    obras = [ObraCitada(titulo="Obra Desconhecida", tipo="livro", autores=[])]
+    pessoas = [PessoaMencionada(nome="Paul Halpern", papel_ou_bio="Físico.")]
+
+    mapa = writer._resolver_enriquecimentos_obras(obras, pessoas=pessoas)
+
+    assert mapa is not None
+    enr = mapa["obra desconhecida"]
+    assert enr.estado == "nao_encontrado"
+    assert [lv.book_id for lv in enr.outros_livros_autor] == [2]
+    assert enr.outros_livros_autor[0].biblioteca_url_nome == "MinhaBib"
+
+
+def test_bloco_calibre_inclui_link_calibre_e_fallback_file(tmp_path, monkeypatch):
+    bib_dir = tmp_path / "Lib"
+    bib_dir.mkdir()
+    cache_dir = tmp_path / "cache"
+
+    monkeypatch.setattr(
+        config,
+        "BIBLIOTECA_CALIBRE_PADRAO",
+        config.BibliotecaCalibreConfig(nome="Principal", caminho=bib_dir, url_nome="Principal"),
+    )
+    monkeypatch.setattr(config, "PASTA_CACHE_CALIBRE_PADRAO", cache_dir)
+
+    from calibre_catalogo import resolver_caminho_catalogo_cache
+
+    snapshot = resolver_caminho_catalogo_cache(
+        biblioteca_path=bib_dir,
+        nome_biblioteca="Principal",
+        cache_dir=cache_dir,
+    )
+    epub_path = bib_dir / "Autor" / "Thinking, Fast and Slow (10).epub"
+    epub_path.parent.mkdir(parents=True, exist_ok=True)
+    epub_path.write_text("dummy", encoding="utf-8")
+    _escrever_snapshot(
+        snapshot,
+        [
+            {
+                "book_id": 10,
+                "titulo": "Thinking, Fast and Slow",
+                "autores": ["Daniel Kahneman"],
+                "ficheiros": [str(epub_path)],
+                "formatos": ["EPUB"],
+            }
+        ],
+    )
+
+    writer = ObsidianVaultWriter(str(tmp_path / "vault"), validar_links=False)
+    analise = AnaliseVideo(
+        titulo_sugerido="Vídeo Teste",
+        resumo_executivo="Resumo.",
+        takeaways_principais=["Ponto 1"],
+        temas=["Psicologia"],
+        pessoas=[PessoaMencionada(nome="Daniel Kahneman", papel_ou_bio="Psicólogo.")],
+        obras=[
+            ObraCitada(
+                titulo="Thinking, Fast and Slow",
+                tipo="livro",
+                autores=["Daniel Kahneman"],
+            )
+        ],
+    )
+    writer.salvar_video(
+        {
+            "id": "vid123",
+            "titulo": "Vídeo Teste",
+            "canal": "Canal Teste",
+            "url": "https://youtu.be/vid123",
+            "data": "2026-01-01",
+        },
+        analise,
+        data_leitura="2026-12-04",
+    )
+
+    nota_livro = (Path(tmp_path) / "vault" / config.PASTA_LIVROS / "Thinking, Fast and Slow.md").read_text(
+        encoding="utf-8"
+    )
+    assert "### 📚 Calibre" in nota_livro
+    assert "[Abrir no Calibre](<calibre://show-book/Principal/10>)" in nota_livro
+    assert "[Abrir ficheiro](<file:///" in nota_livro
+    assert "`[EPUB]`" in nota_livro
