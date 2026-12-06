@@ -22,6 +22,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger("yt_obsidian")
 
 
+def _resolver_caminho_nota_video(
+    pasta_videos: Path,
+    nome_base: str,
+    url_atual: str,
+    video_id: Optional[str] = None,
+    limite: int = 120,
+) -> Path:
+    """Devolve o caminho em `Videos/`, evitando sobrescrever a nota de outro vídeo."""
+    caminho = pasta_videos / f"{nome_base}.md"
+    if not caminho.exists() or not url_atual:
+        return caminho
+
+    conteudo_existente = caminho.read_text(encoding="utf-8")
+    match_url = re.search(r'^url:\s*"([^"]*)"', conteudo_existente, re.MULTILINE)
+    url_existente = match_url.group(1).strip() if match_url else ""
+
+    if not url_existente or url_existente == url_atual.strip():
+        return caminho
+
+    sufixo_id = (video_id or "").strip() or "alt"
+    rotulo_extra = f" ({sufixo_id})"
+    base_desambiguada = f"{nome_base[: max(1, limite - len(rotulo_extra))].rstrip(' .')}{rotulo_extra}"
+    return pasta_videos / f"{base_desambiguada}.md"
+
+
 class VideosWriter:
     """Responsável pela criação de notas de vídeo individuais e resolução de vídeos citados."""
 
@@ -104,7 +129,14 @@ class VideosWriter:
 
         nome_base = limpar_nome_ficheiro(analise.titulo_sugerido or dados_video.get("titulo", "Video"))
         nome_ficheiro = f"{nome_base}.md"
-        caminho_video = self.core.pasta_videos / nome_ficheiro
+        url_video = (dados_video.get("url") or "").strip()
+        vid_id = extrair_id_youtube(url_video) if url_video else None
+        caminho_video = _resolver_caminho_nota_video(
+            self.core.pasta_videos,
+            nome_base=nome_base,
+            url_atual=url_video,
+            video_id=vid_id,
+        )
         video_wikilink = f"[[{caminho_video.stem}]]"
 
         pessoas_validas, organizacoes_todas = self.core._extrair_entidades_base(

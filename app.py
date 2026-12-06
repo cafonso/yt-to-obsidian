@@ -6,17 +6,39 @@ from contextlib import redirect_stdout
 import streamlit as st
 
 import config
+
+
 from extrator import YouTubeExtractor, extrair_id_youtube
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
 from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
-from main import processar_um_video, carregar_historico, _resolver_caminho_historico
+
+from main import (
+    processar_um_video,
+    carregar_historico,
+    _resolver_caminho_historico,
+    _resolver_catalogo_zotero,
+)
+
+
 
 st.set_page_config(
     page_title="YouTube → Obsidian PKM",
     page_icon="🧠",
     layout="wide",
 )
+
+_cache_resource = getattr(st, "cache_resource", None)
+if callable(_cache_resource):
+    _cache_resource = _cache_resource(show_spinner=False)
+else:
+    _cache_resource = lambda fn: fn
+
+
+@_cache_resource
+
+def _obter_catalogo_zotero_app() -> object | None:
+    return _resolver_catalogo_zotero()
 
 
 class StreamlitLogStream(io.TextIOBase):
@@ -109,6 +131,20 @@ with st.sidebar:
         value=True,
         help="Verifica em paralelo se os URLs extraídos respondem antes de gravar a nota.",
     )
+    st.divider()
+
+    catalogo_zotero = _obter_catalogo_zotero_app()
+    if catalogo_zotero is not None:
+        total_itens = getattr(catalogo_zotero, "total_itens", None)
+        if total_itens is None and hasattr(catalogo_zotero, "itens"):
+            total_itens = len(catalogo_zotero.itens)
+            detalhe = f" ({total_itens} itens)" if total_itens is not None else ""
+            texto_zotero = f"Zotero: ativo{detalhe}"
+        else:
+            texto_zotero = "Zotero: indisponível ou inativo"
+
+        if callable(getattr(st, "caption", None)):
+            st.caption(texto_zotero)
 
     st.divider()
     st.caption(f"Modelo principal: `{config.MODELO_GEMINI}`")
@@ -168,12 +204,22 @@ with tab_processar:
 
                 extrator = YouTubeExtractor()
                 analyzer = VideoAnalyzer(vault_path=vault_path)
-                writer = ObsidianVaultWriter(
-                    vault_path,
-                    validar_links=validar_links,
-                    biblioteca_calibre=biblioteca_calibre,
-                )
+                
+                catalogo_zotero = _resolver_catalogo_zotero()
+                
+                import inspect
 
+                kwargs_writer = {
+                    "validar_links": validar_links,
+                    "biblioteca_calibre": biblioteca_calibre,
+                }
+                if catalogo_zotero is not None and "catalogo_zotero" in inspect.signature(ObsidianVaultWriter.__init__).parameters:
+                    kwargs_writer["catalogo_zotero"] = catalogo_zotero
+
+                writer = ObsidianVaultWriter(vault_path, **kwargs_writer)
+
+                
+                
                 stream_logs = StreamlitLogStream(log_area)
                 data_leitura_iso = data_leitura.isoformat()
 

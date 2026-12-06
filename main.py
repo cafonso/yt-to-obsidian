@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
+from zotero_catalogo import CatalogoZotero
 
 
 # Garante suporte a UTF-8 no terminal Windows para emojis e acentos
@@ -443,6 +444,25 @@ def _resolver_biblioteca_calibre(
     caminho = Path(termo)
     nome = caminho.name or str(caminho)
     return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
+    
+def _resolver_catalogo_zotero(
+    zotero_dir: Optional[str | Path] = None,
+) -> Optional[CatalogoZotero]:
+    """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
+    if not getattr(config, "ZOTERO_ATIVADO", True):
+        return None
+
+    destino = Path(zotero_dir) if zotero_dir else getattr(config, "ZOTERO_DATA_DIR", None)
+    if not destino or not Path(destino).exists():
+        return None
+
+    try:
+        catalogo = CatalogoZotero(zotero_dir=Path(destino))
+        catalogo.carregar()
+        return catalogo
+    except Exception as exc:
+        logger.warning("Catálogo Zotero ignorado por erro: %s", exc)
+        return None
 
 
 def menu_interativo(
@@ -450,13 +470,19 @@ def menu_interativo(
     sem_cache: bool = False,
     so_cache: bool = False,
     biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
+    
 ) -> None:
     global logger
     bib_calibre = biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
+    catalogo_zotero = _resolver_catalogo_zotero()
     cache = _criar_cache_local(vault_path, sem_cache=sem_cache, so_cache=so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=vault_path, cache=cache)
-    writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
+    writer = ObsidianVaultWriter(
+        vault_path,
+        biblioteca_calibre=bib_calibre,
+        catalogo_zotero=catalogo_zotero,
+    )
 
     while True:
         print("\n" + "=" * 50)
@@ -516,7 +542,11 @@ def menu_interativo(
                 try:
                     logger = configurar_logging(novo_vault)
                     vault_path = novo_vault
-                    writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
+                    writer = ObsidianVaultWriter(
+                        vault_path,
+                        biblioteca_calibre=bib_calibre,
+                        catalogo_zotero=catalogo_zotero,
+                    )
                     cache = _criar_cache_local(vault_path, sem_cache=sem_cache, so_cache=so_cache)
                     if "analyzer" in locals() and analyzer is not None:
                         analyzer.vault_path = Path(vault_path)
@@ -545,7 +575,12 @@ def menu_interativo(
                     bib_calibre = conhecidas[int(escolha) - 1]
                 else:
                     bib_calibre = _resolver_biblioteca_calibre(escolha)
-                writer = ObsidianVaultWriter(vault_path, biblioteca_calibre=bib_calibre)
+                
+                writer = ObsidianVaultWriter(
+                    vault_path,
+                    biblioteca_calibre=bib_calibre,
+                    catalogo_zotero=catalogo_zotero,
+                )
                 print(
                     f"✓ Biblioteca Calibre atualizada para: {bib_calibre.nome} ({bib_calibre.caminho})"
                 )
@@ -598,7 +633,11 @@ def main() -> None:
     cache = _criar_cache_local(args.vault, sem_cache=args.sem_cache, so_cache=args.so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=args.vault, cache=cache)
-    writer = ObsidianVaultWriter(args.vault, biblioteca_calibre=bib_calibre)
+    writer = ObsidianVaultWriter(
+        args.vault,
+        biblioteca_calibre=bib_calibre,
+        catalogo_zotero=catalogo_zotero,
+    )
 
     modo_conf = "split" if args.split else ("unico" if args.unico else None)
 

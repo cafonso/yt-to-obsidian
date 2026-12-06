@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import os
 import tempfile
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+if TYPE_CHECKING:
+    from zotero_catalogo import CatalogoZotero
 
 
 import config
@@ -83,14 +87,72 @@ def _correr_async(coro):
         return pool.submit(_runner).result()
 
 
-def limpar_nome_ficheiro(nome: str) -> str:
-    """Remove caracteres inválidos e normaliza nomes de ficheiros no Windows e Obsidian."""
+_PADRAO_MARCADOR_CAPITULO = re.compile(
+    r"\b(?:chapter|cap[íi]tulo|cap\.?)\s*[-:#]?\s*(\d+[a-zA-Z0-9._-]*)\b",
+    re.IGNORECASE,
+)
+_PADRAO_MARCADOR_PARTE = re.compile(
+    r"\b(?:part|parte|pt\.?)\s*[-:#]?\s*(\d+[a-zA-Z0-9._-]*)\b",
+    re.IGNORECASE,
+)
+_PADRAO_MARCADOR_EPISODIO = re.compile(
+    r"\b(?:episode|epis[óo]dio|ep\.?)\s*[-:#]?\s*(\d+[a-zA-Z0-9._-]*)\b",
+    re.IGNORECASE,
+)
+
+
+def _extrair_marcador_sequencia(texto: str) -> Optional[str]:
+    """Extrai abreviatura limpa (sem '#') para capítulo, parte ou episódio, se existir."""
+    for padrao, prefixo in (
+        (_PADRAO_MARCADOR_CAPITULO, "Cap."),
+        (_PADRAO_MARCADOR_PARTE, "Parte"),
+        (_PADRAO_MARCADOR_EPISODIO, "Ep."),
+    ):
+        match = padrao.search(texto)
+        if match:
+            numero = match.group(1).strip("._-")
+            return f"{prefixo} {numero}"
+    return None
+
+
+def _finalizar_nome_ficheiro(candidato: str, limite: int = 120) -> str:
+    """Aplica sanitização final, reservados do Windows e limite máximo de caracteres."""
+    limpo = re.sub(r'[<>:"/\\|?*]', "", candidato or "")
+    limpo = re.sub(r"\s+", " ", limpo).strip()
+    limpo = limpo.rstrip(" .")
+    if limpo.upper() in _RESERVADOS_WINDOWS:
+        limpo = f"_{limpo}"
+    limpo = (limpo[:limite]).rstrip(" .")
+    return limpo or "Nota"
+
+
+def limpar_nome_ficheiro(nome: str, limite: int = 120) -> str:
+    """
+    Remove caracteres inválidos e normaliza nomes de ficheiros no Windows e Obsidian.
+    Quando o nome excede `limite` caracteres, preserva marcadores de capítulo/parte/episódio
+    (ex.: 'Cap. 4', 'Parte 2', 'Ep. 7') sem recorrer a '#'.
+    """
     nome_limpo = re.sub(r'[<>:"/\\|?*]', "", nome or "")
     nome_limpo = re.sub(r"\s+", " ", nome_limpo).strip()
     nome_limpo = nome_limpo.rstrip(" .")
-    if nome_limpo.upper() in _RESERVADOS_WINDOWS:
-        nome_limpo = f"_{nome_limpo}"
-    return (nome_limpo[:120]).rstrip(" .") or "Nota"
+
+    if not nome_limpo:
+        return "Nota"
+
+    if len(nome_limpo) <= limite:
+        return _finalizar_nome_ficheiro(nome_limpo, limite=limite)
+
+    marcador = _extrair_marcador_sequencia(nome_limpo)
+    if marcador:
+        sufixo = f" - {marcador}"
+        orcamento_base = max(1, limite - len(sufixo))
+        base_cortada = nome_limpo[:orcamento_base].rstrip(" -–—.,:")
+        # Evita duplicar o marcador no final se já aparece no fim da base cortada
+        if not base_cortada.lower().endswith(marcador.lower()):
+            combinado = f"{base_cortada}{sufixo}" if base_cortada else marcador
+            return _finalizar_nome_ficheiro(combinado, limite=limite)
+
+    return _finalizar_nome_ficheiro(nome_limpo, limite=limite)
 
 
 def _obter_verificador_link():
@@ -196,6 +258,7 @@ class ObsidianVaultWriter:
         vault_path: str = config.DEFAULT_VAULT_PATH,
         validar_links: bool = True,
         biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
+        catalogo_zotero: Optional[CatalogoZotero] = None,
     ):
         from vault.conferencias import ConferenciasWriter
         from vault.entidades import EntidadesWriter
@@ -210,6 +273,8 @@ class ObsidianVaultWriter:
         self.pasta_temas = self.vault_path / config.PASTA_TEMAS
         self.pasta_artefactos = self.vault_path / config.PASTA_ARTEFACTOS
         self.pasta_organizacoes = self.vault_path / config.PASTA_ORGANIZACOES
+        
+        self.catalogo_zotero = catalogo_zotero
 
         for pasta in [
             self.pasta_videos,
@@ -420,7 +485,12 @@ class ObsidianVaultWriter:
         mapa_obras = enriquecimentos_obras or {}
         for o in obras:
             chave = (o.titulo or "").strip().casefold()
-            self.salvar_ou_atualizar_obra(o, nota_wikilink, enriquecimento=mapa_obras.get(chave))
+            self.salvar_ou_atualizar_obra(
+                o,
+                nota_wikilink,
+                enriquecimento=mapa_obras.get(chave),
+                catalogo_zotero=self.catalogo_zotero,
+            )
 
         for t in temas:
             self.salvar_ou_atualizar_tema(t, nota_wikilink)
@@ -489,6 +559,9 @@ class ObsidianVaultWriter:
         if caminho_diario.exists():
             conteudo = caminho_diario.read_text(encoding="utf-8")
             if video_wikilink in conteudo:
+                logger.info(
+                    f"    ⏭️ Diário {data_leitura}.md já contém {video_wikilink}; a manter entrada existente.\n"
+                )
                 return
 
             novo_conteudo = self._inserir_antes_resenha(conteudo, bloco_novo)
@@ -535,9 +608,22 @@ class ObsidianVaultWriter:
     ):
         self.entidades.salvar_ou_atualizar_organizacao(nome, video_link, artefactos_relacionados)
 
-    def salvar_ou_atualizar_obra(self, obra: ObraCitada, video_link: str, enriquecimento: Optional[Any] = None,):
-        self.entidades.salvar_ou_atualizar_obra(obra, video_link, enriquecimento=enriquecimento,)
-
+    def salvar_ou_atualizar_obra(
+        self,
+        obra: ObraCitada,
+        video_link: str,
+        enriquecimento: Optional[Any] = None,
+        catalogo_zotero: Optional[Any] = None,
+    ):
+        catalogo_efetivo = (
+            catalogo_zotero if catalogo_zotero is not None else self.catalogo_zotero
+        )
+        self.entidades.salvar_ou_atualizar_obra(
+            obra,
+            video_link,
+            enriquecimento=enriquecimento,
+            catalogo_zotero=catalogo_efetivo,
+        )
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str):
         self.entidades.salvar_ou_atualizar_tema(tema, video_link)
 

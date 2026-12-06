@@ -14,6 +14,9 @@ from vault.core import (
     limpar_nome_ficheiro,
 )
 
+from zotero_catalogo import CatalogoZotero
+from zotero_enriquecimento import formatar_seccao_zotero, resolver_entrada_zotero
+
 if TYPE_CHECKING:
     from vault.core import ObsidianVaultWriter
 
@@ -380,6 +383,7 @@ class EntidadesWriter:
         obra: ObraCitada,
         video_link: str,
         enriquecimento: EnriquecimentoLivro | None = None,
+        catalogo_zotero: CatalogoZotero | None = None,
     ) -> None:
         """Cria ou atualiza a nota de um livro ou artigo com merge seguro e escrita atómica."""
         if not obra or not obra.titulo or not obra.titulo.strip():
@@ -438,6 +442,20 @@ class EntidadesWriter:
                 conteudo_atual, "### 📚 Calibre", bloco_calibre
             )
             self.core._escrever_atomico(caminho, conteudo_atual)
+            
+        
+        resultado_zotero = resolver_entrada_zotero(
+            catalogo=catalogo_zotero,
+            titulo=obra.titulo,
+            autor_ou_criador=autores_limpos[0] if autores_limpos else "",
+        )
+        if resultado_zotero:
+            entrada_zotero, _score = resultado_zotero
+            seccao_zotero = formatar_seccao_zotero(entrada_zotero).strip()
+            conteudo_atual = caminho.read_text(encoding="utf-8")
+            if "## Zotero" not in conteudo_atual:
+                conteudo_atual = conteudo_atual.rstrip() + "\n\n" + seccao_zotero + "\n"
+                self.core._escrever_atomico(caminho, conteudo_atual)
 
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str) -> None:
         """Cria ou atualiza uma nota de tema com os vídeos associados e escrita atómica."""

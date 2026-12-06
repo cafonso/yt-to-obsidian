@@ -117,3 +117,15 @@ BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = [
 
 # Pasta .cache relativa à pasta de onde a aplicação é executada (sobreponível em main.py / app.py)
 PASTA_CACHE_CALIBRE_PADRAO = Path(os.environ.get("CALIBRE_CACHE_DIR", ".cache"))
+
+# Integração com Zotero (catálogo local de artigos e PDFs)
+# ---------------------------------------------------------------------------
+ZOTERO_DATA_DIR = Path(
+    os.environ.get("ZOTERO_DATA_DIR", r"C:\Users\USER\Zotero")
+)
+ZOTERO_ATIVADO = os.environ.get("ZOTERO_ATIVADO", "1").strip().lower() not in {
+    "0",
+    "false",
+    "nao",
+    "não",
+}

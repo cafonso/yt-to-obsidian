@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from typing import Optional
+
+from zotero_catalogo import CatalogoZotero, EntradaZotero
+
+
+def obter_catalogo_zotero_seguro(
+    zotero_dir: Path | str | None = None,
+    ativado: bool = True,
+) -> CatalogoZotero | None:
+    """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
+    if not ativado:
+        return None
+    destino = Path(zotero_dir) if zotero_dir else config.ZOTERO_DATA_DIR
+    if not destino.exists():
+        logger.debug("Diretório Zotero inexistente, a ignorar: %s", destino)
+        return None
+    try:
+        catalogo = CatalogoZotero(zotero_dir=destino)
+        catalogo.carregar()
+        return catalogo
+    except Exception as exc:
+        logger.warning("Catálogo Zotero ignorado por erro: %s", exc)
+        return None
+
+def resolver_entrada_zotero(
+    catalogo: Optional[CatalogoZotero],
+    titulo: str,
+    autor_ou_criador: str = "",
+    doi: str = "",
+) -> Optional[tuple[EntradaZotero, float]]:
+    """Procura uma correspondência no catálogo do Zotero para uma obra/artigo."""
+    if not catalogo:
+        return None
+    autores = [autor_ou_criador.strip()] if autor_ou_criador and autor_ou_criador.strip() else None
+    return catalogo.corresponder(
+        titulo=titulo,
+        autores=autores,
+        doi=doi or None,
+    )
+
+
+def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
+    """Gera o bloco Markdown discreto com metadados do Zotero e acesso ao PDF comentado."""
+    linhas: list[str] = ["", "## Zotero", ""]
+
+    tipo_rotulo = {
+        "preprint": "Preprint",
+        "journalArticle": "Artigo de revista",
+        "conferencePaper": "Conferência",
+    }.get(entrada.item_type, entrada.item_type)
+
+    linhas.append(f"- **Tipo:** {tipo_rotulo}")
+    if entrada.autores:
+        autores_fmt = ", ".join(entrada.autores[:8])
+        if len(entrada.autores) > 8:
+            autores_fmt += f" (+{len(entrada.autores) - 8} autores)"
+        linhas.append(f"- **Autores:** {autores_fmt}")
+    if entrada.data:
+        linhas.append(f"- **Data:** {entrada.data}")
+    if entrada.doi:
+        linhas.append(f"- **DOI:** {entrada.doi}")
+
+    uri_pdf = entrada.uri_pdf_principal
+    if uri_pdf:
+        linhas.append(f"- **PDF (comentários):** [Abrir PDF no Zotero]({uri_pdf})")
+
+    return "\n".join(linhas) + "\n"
