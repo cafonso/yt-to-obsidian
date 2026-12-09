@@ -12,7 +12,9 @@ Para cada vídeo ou palestra processada, é criada uma página estruturada em `V
 - **⚠️ Tensões, Riscos & Mitos Desmontados:** Contraditório, limites técnicos dos modelos e mitos desmistificados.
 - **📅 Agenda & Previsões Futuras:** Datas de lançamento anunciadas, conferências, janelas de IPOs ou cronogramas.
 - **👤 Pessoas Mencionadas:** Apenas figuras com Nome Completo deduzido, criando notas biográficas dedicadas.
-- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com `[[link]]` ao(s) respetivo(s) autor(es) e enriquecimento opcional com o catálogo local do Calibre (`### 📚 Calibre`).
+- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com \
+    `[[link]]` ao(s) respetivo(s) autor(es) e enriquecimento opcional com os catálogos locais \
+     do Calibre (`### 📚 Calibre`) e do Zotero (`## Zotero`).
 - **🎬 Vídeos Citados / Referenciados:** Vídeos mencionados no conteúdo ou descrição, cruzados com o histórico do cofre para gerar `[[wikilinks]]` quando já processados.
 - **🏢 Organizações & Entidades:** Laboratórios, empresas e instituições chave.
 - **🔗 Links & Recursos Mencionados:** URLs de *papers* (arXiv), repositórios GitHub, blogs e ferramentas citadas (com validação opcional de disponibilidade).
@@ -84,15 +86,17 @@ Fallback de áudio: Se o YouTube bloquear o endpoint de legendas, descarrega o �
 
 Pipeline Map-Reduce & The Scout: Vídeos longos são segmentados (ffmpeg para áudio ou fatiamento temporal para texto). Se for conferência com vários oradores, o The Scout mapeia a agenda e gera notas por palestra ligadas a um Índice MOC.
 
-## 📚 Integração com o Calibre
+## 📚 Integração com o Calibre e Zotero
 
-Ao persistir obras citadas em `Livros/`, o `ObsidianVaultWriter` consulta o catálogo local do Calibre (com cache em `.cache/` por biblioteca, configurável em `config.py` via `CALIBRE_LIBRARY_PATH`, `CALIBRE_LIBRARY_URL_NAME` e `CALIBRE_CACHE_DIR`). Quando encontra correspondência (ou outros livros do mesmo autor), acrescenta/atualiza a secção `### 📚 Calibre` na nota da obra.
+- **Calibre:** Ao persistir obras citadas em `Livros/`, o `ObsidianVaultWriter` consulta o catálogo local do Calibre (com cache em `.cache/` por biblioteca, configurável em `config.py` via `CALIBRE_LIBRARY_PATH`, `CALIBRE_LIBRARY_URL_NAME` e `CALIBRE_CACHE_DIR`). Quando encontra correspondência (ou outros livros do mesmo autor), acrescenta/atualiza a secção `### 📚 Calibre` na nota da obra.
+- **Zotero:** Tanto na CLI/menu interativo (`main.py`) como na interface web (`app.py`), o catálogo local do Zotero é resolvido via `_resolver_catalogo_zotero()` e passado ao `ObsidianVaultWriter` para cruzar artigos e referências citadas. No `app.py`, o catálogo é mantido em cache (`@_cache_resource`) e o respetivo estado/contagem de itens é apresentado na barra lateral.
 
 ## 📁 Estrutura da aplicação
+
+
 ```
-Plaintext
-├── app.py                        # Interface web em Streamlit (processar, revisão, histórico)
 ├── analyzer.py                   # Comunicação com Gemini, retries/backoff, Map-Reduce e Scout
+├── app.py                        # Interface web em Streamlit (processar, revisão, histórico)
 ├── cache_local.py                # Cache local de respostas LLM
 ├── calibre_catalogo.py           # Leitura e cache em snapshot do catálogo Calibre por biblioteca
 ├── calibre_enriquecimento.py     # Cruzamento de obras citadas com o catálogo Calibre
@@ -104,19 +108,21 @@ Plaintext
 ├── models.py                     # Esquemas Pydantic para Structured Outputs
 ├── README.md                     # Documentação do projeto
 ├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
+├── scripts/
+│   └── listar-modelos.py
 ├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
 ├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
 ├── vault_writer.py               # Fachada de compatibilidade para escrita no cofre Obsidian
-├── vault/                        # Módulos especializados de escrita no cofre
+├── pyproject.toml                # Configuração do projeto, dependências e pytest
+├── vault/
 │   ├── __init__.py
+│   ├── conferencias.py           # Palestras individuais, MOC e diário de conferências
 │   ├── core.py                   # Orquestração central, YAML, diários, Calibre e validação de links
 │   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre), Temas e Artefactos
-│   ├── videos.py                 # Notas de vídeo e resolução de vídeos citados
-│   └── conferencias.py           # Palestras individuais, MOC e diário de conferências
-├── pyproject.toml                # Configuração do projeto, dependências e pytest
-├── scripts/                      # Utilitários auxiliares fora do pipeline principal
-│   └── listar-modelos.py
-└── tests/                        # Testes unitários e de integração
+│   └── videos.py                 # Notas de vídeo e resolução de vídeos citados
+├── zotero_catalogo.py            # Leitura e cache em snapshot do catálogo Zotero
+├── zotero_enriquecimento.py      # Cruzamento de obras/artigos citados com o catálogo Zotero
+└── tests/
     ├── __init__.py
     ├── test_app.py
     ├── test_app_ui.py
@@ -134,6 +140,7 @@ Plaintext
     ├── test_main_menu_opcao1.py
     ├── test_map_reduce_fluxo_feliz.py
     ├── test_modularizacao_e_consistencia.py
+    ├── test_nomes_capítulos_e_diario.py
     ├── test_pkm.py
     ├── test_regras_casos_limite.py
     ├── test_retry_transitorio.py
@@ -141,7 +148,8 @@ Plaintext
     ├── test_validacao_entidades.py
     ├── test_vault_writer.py
     ├── test_videos_citados.py
-    └── test_videos_citados_em_conferencia.py
+    ├── test_videos_citados_em_conferencia.py
+    └── test_zotero_enriquecimento.py
 ```
 ## 🗂️ Cofre Obsidian
 Videos/ (e subpastas por conferência com respetivo MOC)
