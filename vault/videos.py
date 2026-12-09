@@ -18,6 +18,8 @@ from vault.core import (
 
 if TYPE_CHECKING:
     from vault.core import ObsidianVaultWriter
+    
+from vault.entidades import _extrair_itens_lista_yaml, _fundir_lista_yaml_no_frontmatter
 
 logger = logging.getLogger("yt_obsidian")
 
@@ -186,6 +188,8 @@ class VideosWriter:
             + _yaml_lista("organizacoes", organizacoes_links)
             + "---\n"
         )
+        
+
 
         nota = frontmatter + (
             f"# {analise.titulo_sugerido}\n\n"
@@ -198,6 +202,8 @@ class VideosWriter:
             "---\n\n"
             "## 💡 Principais Takeaways\n"
         )
+
+        
         for takeaway in analise.takeaways_principais:
             nota += f"- {takeaway}\n"
 
@@ -272,12 +278,24 @@ class VideosWriter:
             
         if conteudo_existente is not None:
             from vault.core import _extrair_seccoes_manuais
-            from vault.entidades import _extrair_itens_lista_yaml, _fundir_lista_yaml_no_frontmatter
 
-            match_fm = re.match(r"^---\n([\s\S]*?)\n---", conteudo_existente)
+            fm_antigo: Optional[str] = None
+            match_fm = re.match(
+                r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)",
+                conteudo_existente,
+            )
             if match_fm:
                 fm_antigo = match_fm.group(1)
-                for chave in ("tags", "temas", "pessoas", "obras", "videos_citados", "artefactos", "organizacoes"):
+
+            if fm_antigo:
+                for chave in (
+                    "temas",
+                    "pessoas",
+                    "obras",
+                    "videos_citados",
+                    "artefactos",
+                    "organizacoes",
+                ):
                     antigos = _extrair_itens_lista_yaml(fm_antigo, chave)
                     if antigos:
                         nota = _fundir_lista_yaml_no_frontmatter(nota, chave, antigos)

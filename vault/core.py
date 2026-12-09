@@ -1,3 +1,4 @@
+from __future__ import annotations
 # vault\core.py
 import asyncio
 import concurrent.futures
@@ -5,7 +6,6 @@ import datetime
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
 import os
 import tempfile
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -381,6 +381,8 @@ class ObsidianVaultWriter:
             from calibre_catalogo import obter_catalogo_calibre, resolver_caminho_catalogo_cache
 
             bib = self.biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
+            if bib is None:
+                return None 
             snapshot = resolver_caminho_catalogo_cache(
                 biblioteca_path=bib.caminho,
                 nome_biblioteca=bib.nome,
@@ -483,6 +485,8 @@ class ObsidianVaultWriter:
             )
 
         mapa_obras = enriquecimentos_obras or {}
+        
+        
         for o in obras:
             chave = (o.titulo or "").strip().casefold()
             self.salvar_ou_atualizar_obra(

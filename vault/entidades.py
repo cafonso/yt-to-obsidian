@@ -279,7 +279,7 @@ class EntidadesWriter:
             for obra_link in obras_links:
                 conteudo += f"- {obra_link}\n"
 
-            conteudo += f"\n### 📹 Mencionada nos Vídeos:\n- {video_link}\n"
+            conteudo += f"\n### 📹 Mencionado nos Vídeos:\n- {video_link}\n"
             bloco_calibre = self._formatar_bloco_calibre_autor(livros_calibre)
             if bloco_calibre:
                 conteudo = self._atualizar_seccao_bloco(
@@ -298,7 +298,7 @@ class EntidadesWriter:
 
         if video_link:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                conteudo_atual, "### 📹 Mencionada nos Vídeos:", video_link
+                conteudo_atual, "### 📹 Mencionado nos Vídeos:", video_link
             )
         for obra_link in obras_links:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
@@ -355,7 +355,7 @@ class EntidadesWriter:
             else:
                 conteudo += "_Nenhum artefacto associado ainda._\n"
 
-            conteudo += f"\n### 📹 Mencionada nos Vídeos:\n- {video_link}\n"
+            conteudo += f"\n### 📹 Mencionado nos Vídeos:\n- {video_link}\n"
             self.core._escrever_atomico(caminho, conteudo)
             return
 
@@ -369,7 +369,7 @@ class EntidadesWriter:
 
         if video_link:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                conteudo_atual, "### 📹 Mencionada nos Vídeos:", video_link
+                conteudo_atual, "### 📹 Mencionado nos Vídeos:", video_link
             )
         for link_art in artefactos_links:
             conteudo_atual = self.core._adicionar_link_se_nao_existir(
@@ -413,7 +413,7 @@ class EntidadesWriter:
                 f"**Tipo:** {obra.tipo}  \n"
                 f"**Autor(es):** {autores_str}\n\n"
                 f"{contexto_str}"
-                "### 📹 Mencionada nos Vídeos:\n"
+                "### 📹 Mencionado nos Vídeos:\n"
                 f"- {video_link}\n"
             )
             self.core._escrever_atomico(caminho, conteudo)
@@ -424,7 +424,7 @@ class EntidadesWriter:
             )
             if video_link:
                 conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                    conteudo_atual, "### 📹 Mencionada nos Vídeos:", video_link
+                    conteudo_atual, "### 📹 Mencionado nos Vídeos:", video_link
                 )
             self.core._escrever_atomico(caminho, conteudo_atual)
 
@@ -443,19 +443,29 @@ class EntidadesWriter:
             )
             self.core._escrever_atomico(caminho, conteudo_atual)
             
-        
         resultado_zotero = resolver_entrada_zotero(
             catalogo=catalogo_zotero,
             titulo=obra.titulo,
             autor_ou_criador=autores_limpos[0] if autores_limpos else "",
+            doi=getattr(obra, "doi", "") or "",
         )
         if resultado_zotero:
             entrada_zotero, _score = resultado_zotero
             seccao_zotero = formatar_seccao_zotero(entrada_zotero).strip()
             conteudo_atual = caminho.read_text(encoding="utf-8")
-            if "## Zotero" not in conteudo_atual:
+            if re.search(r"(?m)^## Zotero\s*$", conteudo_atual):
+                conteudo_atual = (
+                    re.sub(
+                        r"(?ms)^## Zotero\s*\n.*?(?=\n## |\n---|\Z)",
+                        seccao_zotero,
+                        conteudo_atual,
+                        count=1,
+                    ).rstrip()
+                    + "\n"
+                )
+            else:
                 conteudo_atual = conteudo_atual.rstrip() + "\n\n" + seccao_zotero + "\n"
-                self.core._escrever_atomico(caminho, conteudo_atual)
+            self.core._escrever_atomico(caminho, conteudo_atual)
 
     def salvar_ou_atualizar_tema(self, tema: str, video_link: str) -> None:
         """Cria ou atualiza uma nota de tema com os vídeos associados e escrita atómica."""
@@ -523,7 +533,7 @@ class EntidadesWriter:
                 f"**Subtipo:** {subtipo}  \n"
                 f"**Fabricante/Autor:** {fabricante_link if fabricante else 'Desconhecido'}\n\n"
                 f"{descricao_str}"
-                "### 📹 Mencionado/a nos Vídeos:\n"
+                "### 📹 Mencionado nos Vídeos:\n"
                 f"- {video_link}\n"
             )
             self.core._escrever_atomico(caminho, conteudo)
@@ -531,7 +541,7 @@ class EntidadesWriter:
             conteudo_atual = caminho.read_text(encoding="utf-8")
             if video_link:
                 conteudo_atual = self.core._adicionar_link_se_nao_existir(
-                    conteudo_atual, "### 📹 Mencionado/a nos Vídeos:", video_link
+                    conteudo_atual, "### 📹 Mencionado nos Vídeos:", video_link
                 )
             self.core._escrever_atomico(caminho, conteudo_atual)
 

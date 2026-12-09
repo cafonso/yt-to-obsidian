@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+import logging
 from typing import Optional
 
+import config
 from zotero_catalogo import CatalogoZotero, EntradaZotero
+
+logger = logging.getLogger("yt_obsidian")
 
 
 def obter_catalogo_zotero_seguro(
@@ -51,7 +56,8 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
         "conferencePaper": "Conferência",
     }.get(entrada.item_type, entrada.item_type)
 
-    linhas.append(f"- **Tipo:** {tipo_rotulo}")
+    if tipo_rotulo:
+        linhas.append(f"- **Tipo:** {tipo_rotulo}")
     if entrada.autores:
         autores_fmt = ", ".join(entrada.autores[:8])
         if len(entrada.autores) > 8:
@@ -61,6 +67,10 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
         linhas.append(f"- **Data:** {entrada.data}")
     if entrada.doi:
         linhas.append(f"- **DOI:** {entrada.doi}")
+    if entrada.key:
+        linhas.append(
+            f"- **Zotero:** [Abrir registo no Zotero](zotero://select/library/items/{entrada.key})"
+        )
 
     uri_pdf = entrada.uri_pdf_principal
     if uri_pdf:

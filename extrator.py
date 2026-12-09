@@ -45,17 +45,29 @@ class YouTubeExtractor:
             'no_warnings': True,
             'skip_download': True,
             'extract_flat': False,
-            'noprogress': True,        # ← NOVO
-            'logger': None,            # ← NOVO
-            'progress_hooks': [],      # ← NOVO
+            'noplaylist': True,        # ← temporário: será removido quando o modo playlist for implementado
+            'noprogress': True,
+            'logger': None,
+            'progress_hooks': [],
         }
         if os.path.exists("cookies.txt"):
             opcoes['cookiefile'] = "cookies.txt"
 
         with yt_dlp.YoutubeDL(opcoes) as ydl:
             info = ydl.extract_info(url, download=False)
-            
-            data_upload = info.get('upload_date') # Formato YYYYMMDD
+
+            # Rede de segurança para quando o modo playlist for ativado:
+            # se o yt-dlp devolver uma playlist, escolhe o vídeo pedido (ou o primeiro).
+            if isinstance(info, dict) and info.get("entries"):
+                video_id = extrair_id_youtube(url)
+                entradas = [e for e in info["entries"] if isinstance(e, dict)]
+                alvo = next((e for e in entradas if video_id and e.get("id") == video_id), None)
+                if alvo is None and entradas:
+                    alvo = entradas[0]
+                if alvo is not None:
+                    info = {**info, **alvo}
+
+            data_upload = info.get('upload_date')  # Formato YYYYMMDD
             if data_upload and len(data_upload) == 8:
                 data_formatada = f"{data_upload[:4]}-{data_upload[4:6]}-{data_upload[6:]}"
             else:
@@ -184,6 +196,7 @@ class YouTubeExtractor:
             'noprogress': True,        # ← NOVO: sem barra de progresso
             'logger': None,            # ← NOVO: sem logger custom
             'progress_hooks': [],      # ← NOVO: sem hooks
+            'noplaylist': True,        # ← 20261206: evitar usar playlist
         }
         if os.path.exists("cookies.txt"):
             opcoes['cookiefile'] = "cookies.txt"

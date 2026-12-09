@@ -291,11 +291,11 @@ class CatalogoZotero:
         titulo: str,
         autores: Optional[list[str]] = None,
         doi: Optional[str] = None,
-        limiar_similaridade: float = 84.0,
+        limiar_similaridade: float = 90.0,
     ) -> Optional[tuple[EntradaZotero, float]]:
         """
         Procura correspondência por DOI exato, título normalizado exato ou similaridade fuzzy
-        (com bónus leve quando há sobreposição de apelidos/autores).
+        mais rigorosa (evitando falsos positivos de `token_set_ratio` em títulos parecidos).
         """
         self._garantir_carregado()
 
@@ -325,13 +325,18 @@ class CatalogoZotero:
             if not cand_norm:
                 continue
 
-            score = float(
+            # Evita comparar títulos demasiado curtos/genéricos sem correspondência forte
+            if len(tit_norm) < 6 or len(cand_norm) < 6:
+                continue
+
+            base_score = float(
                 max(
-                    fuzz.token_set_ratio(tit_norm, cand_norm),
-                    fuzz.WRatio(tit_norm, cand_norm),
+                    fuzz.token_sort_ratio(tit_norm, cand_norm),
+                    fuzz.WRatio(tit_norm, cand_norm) * 0.95,
                 )
             )
 
+            tem_autor_comum = False
             if apelidos_alvo and entrada.autores:
                 apelidos_cand = {
                     _normalizar_texto(autor).split()[-1]
@@ -339,10 +344,15 @@ class CatalogoZotero:
                     if _normalizar_texto(autor).split()
                 }
                 if apelidos_alvo & apelidos_cand:
-                    score = min(100.0, score + 4.0)
+                    tem_autor_comum = True
+                    base_score = min(100.0, base_score + 5.0)
 
-            if score > melhor_pontuacao:
-                melhor_pontuacao = score
+            # Se temos autores citados mas nenhum apelido bate certo, penaliza para não trocar papers
+            if apelidos_alvo and entrada.autores and not tem_autor_comum and base_score < 97.0:
+                base_score -= 12.0
+
+            if base_score > melhor_pontuacao:
+                melhor_pontuacao = base_score
                 melhor_entrada = entrada
 
         if melhor_entrada and melhor_pontuacao >= limiar_similaridade:
