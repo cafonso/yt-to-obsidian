@@ -18,18 +18,31 @@ import unicodedata
 from pathlib import Path
 
 
+class QuotaExhaustedError(Exception):
+    """Levantada quando a API Gemini devolve 429 RESOURCE_EXHAUSTED (quota esgotada)."""
+
+    def __init__(self, mensagem: str, contexto: str = "video"):
+        super().__init__(mensagem)
+        self.contexto = contexto
+
 _CODIGOS_OU_TOKENS_TRANSITORIOS = (
     "500",
     "internal",
     "503",
     "unavailable",
     "504",
-    "429",
-    "resource_exhausted",
     "deadlineexceeded",
     "deadline exceeded",
     "timed out",
     "timeout",
+)
+
+# por minuto. Os tokens estão em minúsculas; o teste faz casefold do erro.
+_TOKENS_QUOTA_ESGOTADA = (
+    "429",
+    "resource_exhausted",
+    "perday",      # cobre também "GenerateRequestsPerDay"
+    "per day",
 )
 
 
@@ -234,12 +247,19 @@ class VideoAnalyzer:
                 )
             except Exception as e:
                 erro_str = str(e)
-                quota_diaria = (
-                    "PerDay" in erro_str
-                    or "per day" in erro_str.lower()
-                    or "GenerateRequestsPerDay" in erro_str
+                erro_lower = erro_str.lower()
+
+                codigo = (
+                    getattr(e, "code", None)
+                    or getattr(e, "status_code", None)
+                    or getattr(getattr(e, "response", None), "status_code", None)
                 )
-                transitorio = _eh_erro_transitorio(e, quota_diaria=quota_diaria)
+                if codigo == 429 or any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA):
+                    raise QuotaExhaustedError(
+                        f"Quota da API Gemini esgotada: {erro_str[:200]}"
+                    ) from e
+
+                transitorio = _eh_erro_transitorio(e, quota_diaria=False)
                 if not transitorio or tentativa >= max_tentativas:
                     raise
 

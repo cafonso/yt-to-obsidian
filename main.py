@@ -24,7 +24,7 @@ import config
 from utils import configurar_logging
 from regras import deve_saltar
 from extrator import YouTubeExtractor, extrair_id_youtube
-from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
+from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
 from vault_writer import ObsidianVaultWriter
 import logging
 
@@ -59,6 +59,29 @@ def _resolver_cofre(valor_indicado: Optional[str]) -> Path:
         f"default: {config.DEFAULT_VAULT_PATH!r}."
     )
 
+def _imprimir_quota_esgotada(exc: Exception, stats=None) -> None:
+    contexto = getattr(exc, "contexto", "video")
+    print("\n" + "=" * 60)
+    print("⚠️  Quota da API Gemini esgotada (429 RESOURCE_EXHAUSTED).")
+    if contexto == "segmento":
+        indice = getattr(exc, "indice", None)
+        total = getattr(exc, "total", None)
+        if indice is not None and total is not None:
+            print(f"    Ocorreu ao processar a secção {indice}/{total} do vídeo.")
+        else:
+            print("    Ocorreu ao processar uma secção do vídeo.")
+        print("    Não é possível continuar a processar este vídeo.")
+    else:
+        print("    Não é possível processar mais vídeos nesta sessão.")
+    if stats is not None:
+        print(f"    Processados com sucesso: {stats.novos_integrados}/{stats.total_validos}")
+        print(f"    Já existentes (saltados): {stats.ja_existentes}")
+    print("    A quota é reposta diariamente. Os vídeos já processados estão no histórico")
+    print("    e serão saltados na próxima execução.")
+    print("    Verifique o plano/billing em https://aistudio.google.com/")
+    print("=" * 60)
+    
+
 def _resolver_caminho_historico(vault_path: Optional[str | Path] = None) -> Path:
     """Resolve o ficheiro de histórico para o cofre atual, com fallback para o diretório de trabalho."""
     if vault_path:
@@ -66,17 +89,6 @@ def _resolver_caminho_historico(vault_path: Optional[str | Path] = None) -> Path
         if base_dir.exists() and base_dir.is_dir():
             return base_dir / NOME_HISTORICO
     return Path(NOME_HISTORICO)
-
-
-def gravar_historico(historico: dict, caminho_historico: Path) -> None:
-    try:
-        caminho_historico.parent.mkdir(parents=True, exist_ok=True)
-        caminho_historico.write_text(
-            json.dumps(historico, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except Exception as e:
-        logger.warning("Não foi possível gravar o histórico '%s': %s", caminho_historico, e)
 
 
 def _resolver_biblioteca_calibre(
@@ -249,6 +261,8 @@ def processar_um_video(
                     return True
                 else:
                     print("    ℹ️ O Scout determinou que este vídeo é um conteúdo contínuo (não é conferência de múltiplos oradores).")
+            except QuotaExhaustedError:
+                raise
             except Exception as e_scout:
                 print(f"    ⚠️ Scout encontrou erro ({e_scout}). A prosseguir com o pipeline normal...")
                 if estado_video:
@@ -304,7 +318,8 @@ def processar_um_video(
 
         print("🎉 Concluído com sucesso!")
         return True
-
+    except QuotaExhaustedError:
+        raise  
     except Exception as e:
         print(f"❌ Erro ao processar o vídeo {url}: {str(e)}")
         logger.exception("Falha ao processar o vídeo %s", url)
@@ -394,27 +409,31 @@ def processar_ficheiro_lista(
     datas_por_url = {url: dt for url, dt in entradas}
     stats = EstatisticasLote(total_validos=total)
 
-    executar_lote_videos(
-        urls_validos=[url for url, _ in entradas],
-        forcar=forcar,
-        vault_path=vault_path,
-        stats=stats,
-        processar_fn=lambda url_item, forcar_item: processar_um_video(
-            url_item,
-            extrator,
-            analyzer,
-            writer,
-            forcar=forcar_item,
-            data_leitura=datas_por_url[url_item],
-            modo_conferencia=modo_conferencia,
+    try:
+        executar_lote_videos(
+            urls_validos=[url for url, _ in entradas],
+            forcar=forcar,
             vault_path=vault_path,
-        ),
-        extrair_id_fn=extrair_id_youtube,
-        resolver_hist_fn=_resolver_caminho_historico,
-        carregar_hist_fn=carregar_historico,
-        estado_pipeline=getattr(analyzer, "estado_pipeline", None),
-        on_inicio_item=lambda idx, tot, _url: print(f"\n[{idx}/{tot}]"),
-    )
+            stats=stats,
+            processar_fn=lambda url_item, forcar_item: processar_um_video(
+                url_item,
+                extrator,
+                analyzer,
+                writer,
+                forcar=forcar_item,
+                data_leitura=datas_por_url[url_item],
+                modo_conferencia=modo_conferencia,
+                vault_path=vault_path,
+            ),
+            extrair_id_fn=extrair_id_youtube,
+            resolver_hist_fn=_resolver_caminho_historico,
+            carregar_hist_fn=carregar_historico,
+            estado_pipeline=getattr(analyzer, "estado_pipeline", None),
+            on_inicio_item=lambda idx, tot, _url: print(f"\n[{idx}/{tot}]"),
+        )
+    except QuotaExhaustedError as q:
+        _imprimir_quota_esgotada(q, stats=stats)
+        raise SystemExit(1)
     
     termo_video = "vídeo integrado" if stats.novos_integrados == 1 else "vídeos integrados"
     termo_ignorado = "ignorado" if stats.ja_existentes == 1 else "ignorados"
@@ -491,23 +510,6 @@ def limpar_cache_local(cache: CacheLocalLLM, confirmar: bool = True) -> None:
     print(f"✓ Cache limpo ({removidos} ficheiro(s) removido(s)).")
 
 
-def _resolver_biblioteca_calibre(
-    valor: Optional[str] = None,
-) -> config.BibliotecaCalibreConfig:
-    """Resolve uma biblioteca Calibre por nome conhecido ou caminho de pasta."""
-    if not valor or not valor.strip():
-        return config.BIBLIOTECA_CALIBRE_PADRAO
-
-    termo = valor.strip()
-    termo_cf = termo.casefold()
-    for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS:
-        if bib.nome.casefold() == termo_cf:
-            return bib
-
-    caminho = Path(termo)
-    nome = caminho.name or str(caminho)
-    return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
-    
 def _resolver_catalogo_zotero(
     zotero_dir: Optional[str | Path] = None,
 ) -> Optional[CatalogoZotero]:
@@ -749,12 +751,16 @@ def main() -> None:
             return
 
     if args.url:
-        processar_um_video(
-            args.url, extrator, analyzer, writer,
-            forcar=args.forcar,
-            modo_conferencia=modo_conf,
-            vault_path=str(vault_path),     # ← era args.vault
-        )
+        try: 
+            processar_um_video(
+                args.url, extrator, analyzer, writer,
+                forcar=args.forcar,
+                modo_conferencia=modo_conf,
+                vault_path=str(vault_path),     # ← era args.vault
+            )
+        except QuotaExhaustedError as q:
+            _imprimir_quota_esgotada(q)
+            raise SystemExit(1)
     elif args.lista:
         processar_ficheiro_lista(
             args.lista, extrator, analyzer, writer,
@@ -763,13 +769,17 @@ def main() -> None:
             modo_conferencia=modo_conf,
         )
     else:
-        menu_interativo(
-            str(vault_path),                # ← era args.vault
-            sem_cache=args.sem_cache,
-            so_cache=args.so_cache,
-            biblioteca_calibre=bib_calibre,
-        )
-
+        try: 
+            menu_interativo(
+                str(vault_path),                # ← era args.vault
+                sem_cache=args.sem_cache,
+                so_cache=args.so_cache,
+                biblioteca_calibre=bib_calibre,
+            )
+        except QuotaExhaustedError as q:
+            _imprimir_quota_esgotada(q)
+            raise SystemExit(1)
+        
 
 if __name__ == "__main__":
     main()

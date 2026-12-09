@@ -156,6 +156,7 @@ def test_main_resolver_biblioteca_calibre_por_nome_e_caminho(tmp_path, monkeypat
     assert main._resolver_biblioteca_calibre("tecnica") == bib_sec
 
     outra_pasta = tmp_path / "OutraBib"
+    outra_pasta.mkdir()
     resolvida = main._resolver_biblioteca_calibre(str(outra_pasta))
     assert resolvida.caminho == outra_pasta
     assert resolvida.nome == "OutraBib"

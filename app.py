@@ -9,7 +9,7 @@ import config
 
 
 from extrator import YouTubeExtractor, extrair_id_youtube
-from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
+from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
 from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
 
@@ -244,22 +244,31 @@ with tab_processar:
                     )
 
                 with redirect_stdout(stream_logs):
-                    resumo = executar_lote_com_resumo(
-                        urls_validos=urls_validos,
-                        forcar=forcar,
-                        vault_path=vault_path,
-                        processar_fn=_correr_item,
-                        extrair_id_fn=extrair_id_youtube,
-                        resolver_hist_fn=_resolver_caminho_historico,
-                        carregar_hist_fn=carregar_historico,
-                        estado_pipeline=getattr(analyzer, "estado_pipeline", None),
-                        on_inicio_item=lambda idx, total, u: status_box.info(
-                            f"A processar [{idx}/{total}]: `{u}`"
-                        ),
-                        on_fim_item=lambda idx, total, _item: barra.progress(
-                            idx / total, text=f"Concluído(s) {idx}/{total} vídeo(s)"
-                        ),
-                    )
+                    try:
+                        resumo = executar_lote_com_resumo(
+                            urls_validos=urls_validos,
+                            forcar=forcar,
+                            vault_path=vault_path,
+                            processar_fn=_correr_item,
+                            extrair_id_fn=extrair_id_youtube,
+                            resolver_hist_fn=_resolver_caminho_historico,
+                            carregar_hist_fn=carregar_historico,
+                            estado_pipeline=getattr(analyzer, "estado_pipeline", None),
+                            on_inicio_item=lambda idx, total, u: status_box.info(
+                                f"A processar [{idx}/{total}]: `{u}`"
+                            ),
+                            on_fim_item=lambda idx, total, _item: barra.progress(
+                                idx / total, text=f"Concluído(s) {idx}/{total} vídeo(s)"
+                            ),
+                        )
+                    except QuotaExhaustedError as q:
+                        contexto = getattr(q, "contexto", "video")
+                        if contexto == "segmento":
+                            st.error("⚠️ Quota da API Gemini esgotada. Não é possível continuar a processar este vídeo.")
+                        else:
+                            st.error("⚠️ Quota da API Gemini esgotada. Não é possível processar mais vídeos nesta sessão.")
+                        st.info("A quota é reposta diariamente. Os vídeos já processados estão no histórico e serão saltados na próxima execução.")
+                        st.stop()
 
                 stats = resumo.stats
                 resumo_stats = resumo.resumo_texto
