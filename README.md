@@ -12,9 +12,7 @@ Para cada vídeo ou palestra processada, é criada uma página estruturada em `V
 - **⚠️ Tensões, Riscos & Mitos Desmontados:** Contraditório, limites técnicos dos modelos e mitos desmistificados.
 - **📅 Agenda & Previsões Futuras:** Datas de lançamento anunciadas, conferências, janelas de IPOs ou cronogramas.
 - **👤 Pessoas Mencionadas:** Apenas figuras com Nome Completo deduzido, criando notas biográficas dedicadas.
-- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com \
-    `[[link]]` ao(s) respetivo(s) autor(es) e enriquecimento opcional com os catálogos locais \
-     do Calibre (`### 📚 Calibre`) e do Zotero (`## Zotero`).
+- **📚 Livros, Artigos & Papers:** Título oficial na língua original conectado diretamente com `[[link]]` ao(s) respetivo(s) autor(es) e enriquecimento opcional com os catálogos locais do Calibre (`### 📚 Calibre`) e do Zotero (`## Zotero`).
 - **🎬 Vídeos Citados / Referenciados:** Vídeos mencionados no conteúdo ou descrição, cruzados com o histórico do cofre para gerar `[[wikilinks]]` quando já processados.
 - **🏢 Organizações & Entidades:** Laboratórios, empresas e instituições chave.
 - **🔗 Links & Recursos Mencionados:** URLs de *papers* (arXiv), repositórios GitHub, blogs e ferramentas citadas (com validação opcional de disponibilidade).
@@ -37,6 +35,134 @@ uv sync
 uv sync --extra ui
 uv sync --extra audio
 ```
+## ⚙️ Configuração Inicial
+
+> Não existe (ainda) script de setup automático. A configuração faz-se por um ficheiro `.env` na raiz do projeto, ao lado do `config.py` — é lido automaticamente no import, com `override=False` (variáveis reais do ambiente ganham sobre o `.env`). O `.env` está no `.gitignore`; quem clonar tem de o criar.
+
+### Pré-requisitos
+
+- **Python 3.12** — fixado em `.python-version`; o `uv` respeita-o automaticamente.
+- **`uv`** — [instalação](https://docs.astral.sh/uv/getting-started/installation/).
+- **`ffmpeg`** no `PATH` — necessário para o fallback de áudio e para o fatiamento Map-Reduce de vídeos longos.
+- **Chave da API Gemini** — [Google AI Studio](https://aistudio.google.com/apikey).
+
+Verificação rápida:
+```powershell
+uv --version
+ffmpeg -version
+```
+
+### Ficheiro `.env` mínimo
+
+Só duas variáveis são realmente obrigatórias:
+
+```dotenv
+# Chave da API Gemini (uma destas duas; o código prefere GOOGLE_API_KEY)
+GOOGLE_API_KEY=...
+
+# Pasta do cofre Obsidian. Tem de EXISTIR antes do primeiro run.
+# As subpastas (Videos/, Pessoas/, Livros/, Temas/, Artefactos/, Organizações/,
+# .canonicalizacao/, logs/) são criadas automaticamente.
+OBSIDIAN_VAULT_PATH=D:\Obsidian Files
+```
+
+Sem `OBSIDIAN_VAULT_PATH`, é usado o fallback genérico `"Obsidian Vault"` (pasta relativa ao cwd). Se essa pasta não existir, o programa termina com:
+```
+ERRO: nenhum cofre válido. Indicado: None; default: 'Obsidian Vault'.
+```
+
+### Ficheiro `.env` completo (todas as opções)
+
+```dotenv
+# --- Chave da API (obrigatório) ---
+GOOGLE_API_KEY=...
+# GEMINI_API_KEY=...           # alternativa; GOOGLE_API_KEY tem prioridade
+
+# --- Cofre Obsidian (obrigatório) ---
+OBSIDIAN_VAULT_PATH=D:\Obsidian Files
+
+# --- Calibre (opcional; desativado se ausente) ---
+# Sem CALIBRE_LIBRARY_PATH, o Calibre fica desativado (não há fallback).
+CALIBRE_LIBRARY_PATH=D:\Biblioteca de Calibre
+# Nome da biblioteca no Calibre (para gerar links calibre://). Opcional.
+CALIBRE_LIBRARY_URL_NAME=
+# Pasta de cache do catálogo. Default: .cache
+# CALIBRE_CACHE_DIR=.cache
+
+# --- Zotero (opcional; desativado se ausente) ---
+# Sem ZOTERO_DATA_DIR, o Zotero fica desativado.
+ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
+# Default: 1. Aceita: 0/1/false/true/nao/não
+# ZOTERO_ATIVADO=1
+
+# --- Modelos Gemini (opcional; têm defaults) ---
+# GEMINI_MODEL=gemini-3.6-flash
+# FALLBACK_MODEL=gemini-3.5-flash-lite
+# MODELO_SCOUT=gemini-2.5-flash-lite
+
+# --- Cache local de respostas LLM (opcional) ---
+# CACHE_ATIVO=1
+# CACHE_DIR_NAME=.cache_llm
+# CACHE_VERSAO=v1
+
+# --- Canonicalização de entidades (opcional) ---
+# Por omissão, os ficheiros ficam em <vault>/.canonicalizacao/
+# CANON_THRESHOLD_FUSAO_AUTO=95
+# CANON_THRESHOLD_REVISAO=85
+
+# --- Vídeos longos / Map-Reduce (opcional) ---
+# LIMIAR_VIDEO_LONGO=2700       # segundos (45 min)
+# DURACAO_CHUNK=1800            # segundos (30 min)
+
+# --- Retry/backoff nas chamadas ao Gemini (opcional) ---
+# GEMINI_MAX_TENTATIVAS=5
+# GEMINI_BACKOFF_BASE=5.0
+# GEMINI_BACKOFF_TETO=120.0
+```
+
+### Verificar a configuração
+
+```powershell
+uv run python -c "import config; print('Cofre:', config.COFRE_PADRAO); print('Calibre:', config.BIBLIOTECA_CALIBRE_PADRAO); print('Zotero:', config.ZOTERO_DATA_DIR)"
+```
+
+Esperado com tudo configurado:
+```
+Cofre: D:\Obsidian Files
+Calibre: BibliotecaCalibreConfig(nome='Principal', caminho=WindowsPath('D:/Biblioteca de Calibre'), url_nome='')
+Zotero: D:\discoj\documentos\Zotero
+```
+
+Se Calibre ou Zotero não estiverem configurados, aparecem como `None` — e isso é normal: ficam desativados, mas a aplicação funciona.
+
+No arranque do `main.py`, a linha de log confirma que o cofre foi reconhecido:
+```
+Vault inicializado | vault_path=... | pasta_videos=...
+```
+
+E `uv run main.py --help` mostra os flags disponíveis (`--vault`, `--calibre`, `--validar-links`/`--no-validar-links`, `--forcar`, `--split`, `--unico`, `--sem-cache`, `--so-cache`, `--limpar-cache`, `--atualizar-pessoas-calibre`).
+
+### Diagnóstico rápido
+
+| Sintoma | Causa provável |
+|---|---|
+| `ERRO: cofre do Obsidian não encontrado` | `OBSIDIAN_VAULT_PATH` não definido, ou a pasta não existe |
+| `Calibre: None` / `Zotero: None` | Variável correspondente ausente no `.env` (comportamento esperado se não usar) |
+| `ffmpeg: command not found` | `ffmpeg` não está no `PATH` |
+| `Both GOOGLE_API_KEY and GEMINI_API_KEY are set` | Ambas definidas; o código usa `GOOGLE_API_KEY` |
+
+### O que **não** deve ser versionado
+
+Já no `.gitignore`:
+- `.env` — caminhos locais e chaves
+- `.cache_llm/`, `.calnotes/`, `metadata.db` — caches e artefactos
+- `requirements_lock.txt` — artefacto derivado; o lockfile canónico é o `uv.lock` (versionado)
+
+### Notas
+
+- O `cookies.txt` (opcional, para contornar bloqueios do YouTube) é procurado no **cwd**, não na raiz do projeto. Se o usar, coloque-o na pasta de onde corre o `main.py`.
+- O código usa `pathlib.Path`; funciona em Windows, Linux e macOS. Os exemplos acima usam caminhos Windows por ser o ambiente de referência.
+
 
 ### 1. Abrir o Menu Interativo
 ```
