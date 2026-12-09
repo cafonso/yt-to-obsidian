@@ -72,3 +72,7 @@ diffs.txt
 calibre_integracao.py
 explorar_calibre.py
 
+.cache_llm/
+.calnotes/
+alteracoes_completas.txt
+metadata.db

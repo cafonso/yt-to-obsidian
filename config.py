@@ -1,8 +1,24 @@
 import os
 from pathlib import Path
+from dataclasses import dataclass
 
-# Caminho predefinido para o teu cofre do Obsidian
-DEFAULT_VAULT_PATH = os.environ.get("OBSIDIAN_VAULT_PATH", r"D:\Obsidian Files")
+try:
+    from dotenv import load_dotenv
+    
+    # Carrega .env ao lado deste ficheiro, antes de ler qualquer variável.
+    load_dotenv(
+        dotenv_path=Path(__file__).resolve().parent / ".env",
+        override=False,
+    )
+except ImportError:
+    pass
+
+# ---------------------------------------------------------------------------
+# Cofre do Obsidian (obrigatório)
+# ---------------------------------------------------------------------------
+
+# O caminho real vem do .env (OBSIDIAN_VAULT_PATH); fallback genérico.
+DEFAULT_VAULT_PATH = os.environ.get("OBSIDIAN_VAULT_PATH", "Obsidian Vault")
 
 # Pastas organizadas dentro do cofre (nomes limpos e universais)
 PASTA_VIDEOS = "Videos"
@@ -13,7 +29,6 @@ PASTA_ARTEFACTOS = "Artefactos"
 PASTA_ORGANIZACOES = "Organizações"
 
 COFRE_PADRAO = Path(DEFAULT_VAULT_PATH)
-
 
 LIVRO_REGISTO = COFRE_PADRAO / "logs" / "yt_obsidian.log"
 LOG_LEVEL = "INFO"
@@ -92,8 +107,6 @@ CACHE_ATIVO = os.environ.get("CACHE_ATIVO", "1") == "1"
 CACHE_DIR_NAME = os.environ.get("CACHE_DIR_NAME", ".cache_llm")
 CACHE_VERSAO = os.environ.get("CACHE_VERSAO", "v1")
 
-from dataclasses import dataclass
-
 # ---------------------------------------------------------------------------
 # Integração com Calibre (catálogo em cache por biblioteca)
 # ---------------------------------------------------------------------------
@@ -104,28 +117,38 @@ class BibliotecaCalibreConfig:
     url_nome: str = ""
 
 
-BIBLIOTECA_CALIBRE_PADRAO = BibliotecaCalibreConfig(
-    nome="Principal",
-    caminho=Path(os.environ.get("CALIBRE_LIBRARY_PATH", r"D:\Biblioteca de Calibre")),
-    url_nome=os.environ.get("CALIBRE_LIBRARY_URL_NAME", ""),
+# ALTERADO: sem fallback. Se CALIBRE_LIBRARY_PATH não estiver definido,
+# BIBLIOTECA_CALIBRE_PADRAO fica None e o Calibre é simplesmente desativado.
+_calibre_path = os.environ.get("CALIBRE_LIBRARY_PATH", "").strip()
+
+BIBLIOTECA_CALIBRE_PADRAO: BibliotecaCalibreConfig | None = (
+    BibliotecaCalibreConfig(
+        nome="Principal",
+        caminho=Path(_calibre_path),
+        url_nome=os.environ.get("CALIBRE_LIBRARY_URL_NAME", ""),
+    )
+    if _calibre_path
+    else None
 )
 
 # Podes acrescentar outras bibliotecas aqui para alternar rapidamente em main.py / app.py
-BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = [
-    BIBLIOTECA_CALIBRE_PADRAO,
-]
+BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = (
+    [BIBLIOTECA_CALIBRE_PADRAO] if BIBLIOTECA_CALIBRE_PADRAO else []
+)
 
 # Pasta .cache relativa à pasta de onde a aplicação é executada (sobreponível em main.py / app.py)
 PASTA_CACHE_CALIBRE_PADRAO = Path(os.environ.get("CALIBRE_CACHE_DIR", ".cache"))
 
+# ---------------------------------------------------------------------------
 # Integração com Zotero (catálogo local de artigos e PDFs)
 # ---------------------------------------------------------------------------
-ZOTERO_DATA_DIR = Path(
-    os.environ.get("ZOTERO_DATA_DIR", r"C:\Users\USER\Zotero")
+# ALTERADO: sem fallback. Se ZOTERO_DATA_DIR não estiver definido,
+# ZOTERO_DATA_DIR fica None e o Zotero é desativado.
+_zotero_path = os.environ.get("ZOTERO_DATA_DIR", "").strip()
+ZOTERO_DATA_DIR: Path | None = Path(_zotero_path) if _zotero_path else None
+
+ZOTERO_ATIVADO = (
+    os.environ.get("ZOTERO_ATIVADO", "1").strip().lower()
+    not in {"0", "false", "nao", "não"}
+    and ZOTERO_DATA_DIR is not None
 )
-ZOTERO_ATIVADO = os.environ.get("ZOTERO_ATIVADO", "1").strip().lower() not in {
-    "0",
-    "false",
-    "nao",
-    "não",
-}

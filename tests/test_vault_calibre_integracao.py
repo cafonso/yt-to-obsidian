@@ -164,6 +164,9 @@ def test_main_resolver_biblioteca_calibre_por_nome_e_caminho(tmp_path, monkeypat
 
 def test_menu_interativo_opcao8_muda_biblioteca_calibre(tmp_path, monkeypatch):
     import main
+    
+    vault_dir = tmp_path / "vault"
+    vault_dir.mkdir(parents=True, exist_ok=True)
 
     bib_sec = config.BibliotecaCalibreConfig(
         nome="Tecnica",
@@ -188,7 +191,7 @@ def test_menu_interativo_opcao8_muda_biblioteca_calibre(tmp_path, monkeypatch):
     entradas = iter(["8", "2", "0"])
     monkeypatch.setattr("builtins.input", lambda _="": next(entradas))
 
-    main.menu_interativo(vault_path=str(tmp_path / "vault"))
+    main.menu_interativo(vault_path=str(vault_dir))   # ← era str(tmp_path / "vault")
 
     assert len(writers_criados) == 2
     assert writers_criados[0] == config.BIBLIOTECA_CALIBRE_PADRAO

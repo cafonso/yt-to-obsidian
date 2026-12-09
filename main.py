@@ -6,6 +6,7 @@ import datetime
 import argparse
 from pathlib import Path
 from typing import Optional
+
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
 from zotero_catalogo import CatalogoZotero
@@ -25,11 +26,38 @@ from regras import deve_saltar
 from extrator import YouTubeExtractor, extrair_id_youtube
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao
 from vault_writer import ObsidianVaultWriter
+import logging
 
-logger = configurar_logging()
-DEFAULT_VAULT_PATH = config.DEFAULT_VAULT_PATH
+logger = logging.getLogger("yt_obsidian")
+
+
 NOME_HISTORICO = "historico_processados.json"
 
+def _validar_cofre(caminho: str | Path) -> bool:
+    p = Path(caminho)
+    return p.exists() and p.is_dir()
+
+
+def _resolver_cofre(valor_indicado: Optional[str]) -> Path:
+    candidatos: list[Path] = []
+    if valor_indicado:
+        candidatos.append(Path(valor_indicado))
+    candidatos.append(Path(config.DEFAULT_VAULT_PATH))
+
+    for c in candidatos:
+        if _validar_cofre(c):
+            if valor_indicado and c != Path(valor_indicado):
+                print(
+                    f"⚠️ Cofre indicado inválido ({valor_indicado!r}); "
+                    f"a usar o default: {c}",
+                    file=sys.stderr,
+                )
+            return c
+
+    raise SystemExit(
+        f"ERRO: nenhum cofre válido. Indicado: {valor_indicado!r}; "
+        f"default: {config.DEFAULT_VAULT_PATH!r}."
+    )
 
 def _resolver_caminho_historico(vault_path: Optional[str | Path] = None) -> Path:
     """Resolve o ficheiro de histórico para o cofre atual, com fallback para o diretório de trabalho."""
@@ -38,6 +66,41 @@ def _resolver_caminho_historico(vault_path: Optional[str | Path] = None) -> Path
         if base_dir.exists() and base_dir.is_dir():
             return base_dir / NOME_HISTORICO
     return Path(NOME_HISTORICO)
+
+
+def gravar_historico(historico: dict, caminho_historico: Path) -> None:
+    try:
+        caminho_historico.parent.mkdir(parents=True, exist_ok=True)
+        caminho_historico.write_text(
+            json.dumps(historico, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception as e:
+        logger.warning("Não foi possível gravar o histórico '%s': %s", caminho_historico, e)
+
+
+def _resolver_biblioteca_calibre(
+    valor: Optional[str] = None,
+) -> Optional[config.BibliotecaCalibreConfig]:
+    """Resolve uma biblioteca Calibre por nome conhecido ou caminho de pasta.
+
+    Devolve None se não houver biblioteca configurada nem valor indicado.
+    """
+    if not valor or not valor.strip():
+        return config.BIBLIOTECA_CALIBRE_PADRAO  # pode ser None
+
+    termo = valor.strip()
+    termo_cf = termo.casefold()
+    for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS:
+        if bib.nome.casefold() == termo_cf:
+            return bib
+
+    caminho = Path(termo)
+    if not caminho.exists():
+        logger.warning("Biblioteca Calibre indicada não existe: %s", caminho)
+        return None
+    nome = caminho.name or str(caminho)
+    return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
 
 
 def carregar_historico(caminho_historico: Path) -> dict:
@@ -470,16 +533,27 @@ def menu_interativo(
     sem_cache: bool = False,
     so_cache: bool = False,
     biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
-    
+    validar_links: bool = True,
 ) -> None:
     global logger
+    
+    # O cofre já vem resolvido do main(); aqui só confirmamos.
+    if not _validar_cofre(vault_path):
+        raise SystemExit(f"ERRO: cofre inválido: {vault_path!r}")
+    vault_path = str(Path(vault_path)) 
+
     bib_calibre = biblioteca_calibre or config.BIBLIOTECA_CALIBRE_PADRAO
-    catalogo_zotero = _resolver_catalogo_zotero()
+    if bib_calibre is None:
+        logger.info("Calibre desativado: nenhuma biblioteca configurada.")
+
     cache = _criar_cache_local(vault_path, sem_cache=sem_cache, so_cache=so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=vault_path, cache=cache)
+
+    catalogo_zotero = _resolver_catalogo_zotero()
     writer = ObsidianVaultWriter(
         vault_path,
+        validar_links=validar_links,
         biblioteca_calibre=bib_calibre,
         catalogo_zotero=catalogo_zotero,
     )
@@ -489,7 +563,7 @@ def menu_interativo(
         print("🧠 YOUTUBE TO OBSIDIAN KNOWLEDGE GRAPH")
         print("=" * 50)
         print(f"📂 Cofre Atual: {os.path.abspath(vault_path)}")
-        print(f"📚 Biblioteca Calibre: {bib_calibre.nome} ({bib_calibre.caminho})")
+        print(f"📚 Biblioteca Calibre: {bib_calibre.nome if bib_calibre else 'desativada'}")
         print("1. Processar 1 vídeo por URL (respeita histórico)")
         print("2. Processar lista de vídeos (lista_de_videos.txt)")
         print("3. Processar outro ficheiro de links")
@@ -567,6 +641,8 @@ def menu_interativo(
                 print("\nBibliotecas conhecidas:")
                 for idx, bib in enumerate(conhecidas, start=1):
                     print(f"  {idx}. {bib.nome} ({bib.caminho})")
+            else:
+                print("\nℹ️ Nenhuma biblioteca Calibre configurada.")
             escolha = input(
                 "\nNúmero, nome ou caminho da biblioteca Calibre (Enter mantém atual): "
             ).strip()
@@ -574,16 +650,18 @@ def menu_interativo(
                 if escolha.isdigit() and 1 <= int(escolha) <= len(conhecidas):
                     bib_calibre = conhecidas[int(escolha) - 1]
                 else:
-                    bib_calibre = _resolver_biblioteca_calibre(escolha)
-                
+                    bib_calibre = _resolver_biblioteca_calibre(escolha) or bib_calibre
+
                 writer = ObsidianVaultWriter(
                     vault_path,
+                    validar_links=validar_links,
                     biblioteca_calibre=bib_calibre,
                     catalogo_zotero=catalogo_zotero,
                 )
-                print(
-                    f"✓ Biblioteca Calibre atualizada para: {bib_calibre.nome} ({bib_calibre.caminho})"
-                )
+                if bib_calibre is not None:
+                    print(f"✓ Biblioteca Calibre atualizada para: {bib_calibre.nome} ({bib_calibre.caminho})")
+                else:
+                    print("ℹ️ Calibre desativado.")
         elif opcao == "9":
             stats = writer.enriquecer_pessoas_existentes_calibre()
             print(
@@ -603,7 +681,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Extrai conhecimento de vídeos do YouTube diretamente para o Obsidian.")
     parser.add_argument("url", nargs="?", help="URL do vídeo do YouTube a processar")
     parser.add_argument("--lista", "-l", help="Caminho para ficheiro .txt com lista de URLs")
-    parser.add_argument("--vault", "-v", default=DEFAULT_VAULT_PATH, help="Caminho para a pasta do Vault do Obsidian")
+ 
+    parser.add_argument(
+        "--vault", "-v",
+        default=None,
+        help="Caminho para a pasta do Vault do Obsidian (por omissão: OBSIDIAN_VAULT_PATH ou 'Obsidian Vault')",
+    )
+    
     parser.add_argument(
         "--calibre",
         "-c",
@@ -621,22 +705,30 @@ def main() -> None:
     parser.add_argument("--sem-cache", action="store_true", help="Desativa a cache local de respostas LLM")
     parser.add_argument("--so-cache", action="store_true", help="Lê apenas da cache local sem gravar novas entradas")
     parser.add_argument("--limpar-cache", action="store_true", help="Limpa a cache local do cofre antes de executar")
+    parser.add_argument(
+        "--validar-links",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Validar links externos ativos antes de gravar a nota (default: sim)",
+    )
     args = parser.parse_args()
 
-    if args.vault:
-        try:
-            logger = configurar_logging(args.vault)
-        except Exception:
-            pass
+    vault_path = _resolver_cofre(args.vault)
+    try:
+        logger = configurar_logging(str(vault_path))
+    except Exception as exc:
+        print(f"⚠️ Logging não configurado em {vault_path}: {exc}", file=sys.stderr)
 
     bib_calibre = _resolver_biblioteca_calibre(args.calibre)
-    cache = _criar_cache_local(args.vault, sem_cache=args.sem_cache, so_cache=args.so_cache)
+    cache = _criar_cache_local(str(vault_path), sem_cache=args.sem_cache, so_cache=args.so_cache)
     extrator = YouTubeExtractor()
-    analyzer = VideoAnalyzer(vault_path=args.vault, cache=cache)
+    analyzer = VideoAnalyzer(vault_path=str(vault_path), cache=cache)
+    catalogo_zotero = _resolver_catalogo_zotero()
     writer = ObsidianVaultWriter(
-        args.vault,
+        str(vault_path),
         biblioteca_calibre=bib_calibre,
         catalogo_zotero=catalogo_zotero,
+        validar_links=args.validar_links, 
     )
 
     modo_conf = "split" if args.split else ("unico" if args.unico else None)
@@ -658,27 +750,21 @@ def main() -> None:
 
     if args.url:
         processar_um_video(
-            args.url,
-            extrator,
-            analyzer,
-            writer,
+            args.url, extrator, analyzer, writer,
             forcar=args.forcar,
             modo_conferencia=modo_conf,
-            vault_path=args.vault,
+            vault_path=str(vault_path),     # ← era args.vault
         )
     elif args.lista:
         processar_ficheiro_lista(
-            args.lista,
-            extrator,
-            analyzer,
-            writer,
+            args.lista, extrator, analyzer, writer,
             forcar=args.forcar,
-            vault_path=args.vault,
+            vault_path=str(vault_path),     # ← era args.vault
             modo_conferencia=modo_conf,
         )
     else:
         menu_interativo(
-            args.vault,
+            str(vault_path),                # ← era args.vault
             sem_cache=args.sem_cache,
             so_cache=args.so_cache,
             biblioteca_calibre=bib_calibre,
