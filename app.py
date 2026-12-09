@@ -83,7 +83,11 @@ with st.sidebar:
     if escolha_calibre == "Outro caminho...":
         caminho_calibre_custom = st.text_input(
             "Caminho da biblioteca Calibre",
-            value=str(config.BIBLIOTECA_CALIBRE_PADRAO.caminho),
+            value=(
+                str(config.BIBLIOTECA_CALIBRE_PADRAO.caminho)
+                if config.BIBLIOTECA_CALIBRE_PADRAO
+                else ""
+            ),
         ).strip()
         if caminho_calibre_custom:
             caminho_cb = Path(caminho_calibre_custom)
@@ -134,22 +138,26 @@ with st.sidebar:
     st.divider()
 
     catalogo_zotero = _obter_catalogo_zotero_app()
+    texto_zotero = "Zotero: desativado ou indisponível"
     if catalogo_zotero is not None:
         total_itens = getattr(catalogo_zotero, "total_itens", None)
-        if total_itens is None and hasattr(catalogo_zotero, "itens"):
-            total_itens = len(catalogo_zotero.itens)
-            detalhe = f" ({total_itens} itens)" if total_itens is not None else ""
-            texto_zotero = f"Zotero: ativo{detalhe}"
+        if total_itens is None:
+            entradas = getattr(catalogo_zotero, "entradas", None) or getattr(catalogo_zotero, "itens", None)
+            total_itens = len(entradas) if entradas is not None else None
+        if total_itens is not None:
+            texto_zotero = f"Zotero: ativo ({total_itens} itens)"
         else:
-            texto_zotero = "Zotero: indisponível ou inativo"
+            texto_zotero = "Zotero: ativo"
 
-        if callable(getattr(st, "caption", None)):
-            st.caption(texto_zotero)
+    if callable(getattr(st, "caption", None)):
+        st.caption(texto_zotero)
 
     st.divider()
     st.caption(f"Modelo principal: `{config.MODELO_GEMINI}`")
     st.caption(f"Fallback: `{config.FALLBACK_MODEL}`")
-    st.caption(f"Calibre: `{biblioteca_calibre.nome}`")
+    st.caption(
+        f"Calibre: `{biblioteca_calibre.nome if biblioteca_calibre else 'desativado'}`"
+    )
 
 
 # ==============================================================================
