@@ -31,4 +31,5 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-v"
+addopts = "-v -p no:cacheprovider"   # opcional: desativa o cache do pytest (não o de bytecode)
+
