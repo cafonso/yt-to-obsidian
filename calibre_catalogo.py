@@ -12,7 +12,19 @@ from typing import Callable, Literal
 
 EstadoMatch = Literal["encontrado", "ambiguo", "nao_encontrado"]
 
-BIBLIOTECA_PADRAO = Path(r"D:\Biblioteca de Calibre")
+try:
+    from config import BIBLIOTECA_CALIBRE_PADRAO
+except ImportError:
+    BIBLIOTECA_CALIBRE_PADRAO = None
+
+
+def _resolver_biblioteca_path(biblioteca_path: str | Path | None) -> Path | None:
+    if biblioteca_path is not None:
+        return Path(biblioteca_path)
+    if BIBLIOTECA_CALIBRE_PADRAO is not None:
+        return Path(BIBLIOTECA_CALIBRE_PADRAO.caminho)
+    return None
+    
 MAX_CANDIDATOS_SUBTITULO_PADRAO = 3
 
 
@@ -232,10 +244,11 @@ def _default_runner(args: list[str]) -> str:
 
 def ler_livros_calibredb(
     biblioteca_url_nome: str = "",
-    biblioteca_path: str | Path | None = BIBLIOTECA_PADRAO,
+    biblioteca_path: str | Path | None = None,
     runner: Callable[[list[str]], str] | None = None,
 ) -> list[LivroCalibre]:
     """Executa `calibredb list --for-machine` e devolve os livros."""
+    biblioteca_path = _resolver_biblioteca_path(biblioteca_path)
     cmd = [
         "calibredb",
         "list",
@@ -451,12 +464,13 @@ def obter_catalogo_calibre(
     ttl_segundos: int = 86400,
     forcar_atualizacao: bool = False,
     biblioteca_url_nome: str = "",
-    biblioteca_path: str | Path | None = BIBLIOTECA_PADRAO,
+    biblioteca_path: str | Path | None = None,
     runner: Callable[[list[str]], str] | None = None,
     agora: float | None = None,
 ) -> CatalogoCalibre:
     """Carrega o catalogo do snapshot local se valido; caso contrario, le do Calibre e atualiza."""
     caminho = Path(snapshot_path)
+    biblioteca_path = _resolver_biblioteca_path(biblioteca_path)
     instante = time.time() if agora is None else agora
     snapshot_existente = (
         _carregar_livros_de_snapshot(caminho, biblioteca_url_nome)

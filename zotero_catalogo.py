@@ -15,7 +15,11 @@ from rapidfuzz import fuzz
 
 logger = logging.getLogger("yt_obsidian")
 
-ZOTERO_DIR_PADRAO = Path(r"D:\discoj\documentos\Zotero")
+try:
+    from config import ZOTERO_DATA_DIR
+except ImportError:
+    ZOTERO_DATA_DIR = None
+    
 TIPOS_ACADEMICOS_PADRAO = ("preprint", "journalArticle", "conferencePaper")
 
 
@@ -132,15 +136,23 @@ class CatalogoZotero:
 
     def __init__(
         self,
-        zotero_dir: Path | str = ZOTERO_DIR_PADRAO,
-        tipos_itens: tuple[str, ...] = TIPOS_ACADEMICOS_PADRAO,
+        zotero_dir: Path | str | None = None,
+        carregar_ao_iniciar: bool = True,
+        tipos_itens: tuple[str, ...] | list[str] | None = None,
     ) -> None:
-        self.zotero_dir = Path(zotero_dir)
-        self.tipos_itens = tuple(tipos_itens)
+        destino = zotero_dir if zotero_dir is not None else ZOTERO_DATA_DIR
+        self.zotero_dir: Path | None = Path(destino) if destino is not None else None
+        self.tipos_itens = tuple(tipos_itens) if tipos_itens is not None else (
+            "journalArticle",
+            "preprint",
+            "conferencePaper",
+        )
         self.entradas: list[EntradaZotero] = []
         self._por_doi: dict[str, EntradaZotero] = {}
         self._por_titulo_norm: dict[str, EntradaZotero] = {}
-        self._carregado = False
+        self._carregado: bool = False
+        if carregar_ao_iniciar and self.zotero_dir is not None:
+            self.carregar()
 
     def carregar(self) -> int:
         """Lê o `zotero.sqlite` via cópia temporária em modo `ro` e indexa os itens."""
