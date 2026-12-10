@@ -103,12 +103,11 @@ def _extrair_retry_after(erro_str: str) -> Optional[float]:
             return None
     return None
 
-
 def _calcular_espera(tentativa: int, erro_str: str) -> float:
     """
-    Calcula o intervalo de espera para a tentativa N (1-indexed).
+    Calcula o intervalo de espera para a tentativa N (1-indexed) em erros transitórios.
 
-    - Se o erro for 429, usa base específica (mais longa).
+    - Não calcula espera para 429 (quota esgotada não deve fazer retry).
     - Se for 503, usa base específica (mais curta).
     - Caso contrário, usa a base geral.
     - Aplica exponencial 2^(tentativa-1), limitada ao teto.
@@ -117,9 +116,7 @@ def _calcular_espera(tentativa: int, erro_str: str) -> float:
     """
     erro_lower = erro_str.lower()
 
-    if "429" in erro_str or "resource_exhausted" in erro_lower:
-        base = config.GEMINI_BACKOFF_BASE_429
-    elif "503" in erro_str or "unavailable" in erro_lower:
+    if "503" in erro_str or "unavailable" in erro_lower:
         base = config.GEMINI_BACKOFF_BASE_503
     else:
         base = config.GEMINI_BACKOFF_BASE_SEGUNDOS
@@ -137,7 +134,6 @@ def _calcular_espera(tentativa: int, erro_str: str) -> float:
             espera = min(ra, config.GEMINI_BACKOFF_TETO_SEGUNDOS)
 
     return espera
-
 
 def _chave_frase(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).lower().strip()
@@ -254,7 +250,8 @@ class VideoAnalyzer:
                     or getattr(e, "status_code", None)
                     or getattr(getattr(e, "response", None), "status_code", None)
                 )
-                if codigo == 429 or any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA):
+                codigo_str = str(codigo).strip() if codigo is not None else ""
+                if codigo_str == "429" or any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA):
                     raise QuotaExhaustedError(
                         f"Quota da API Gemini esgotada: {erro_str[:200]}"
                     ) from e
@@ -689,6 +686,10 @@ Responde estritamente de acordo com o esquema JSON fornecido.
                     pass
                 time.sleep(1)
         except Exception as e_bloco:
+            if isinstance(e_bloco, QuotaExhaustedError):
+                e_bloco.contexto = "segmento"
+                e_bloco.indice = len(segmentos_analisados) + 1
+                e_bloco.total = len(segmentos)
             try:
                 estado_atual = self.estado_pipeline.carregar(dados_video)
                 self.estado_pipeline.guardar(
@@ -948,7 +949,13 @@ Responde estritamente de acordo com o esquema JSON fornecido.
                 temperature=0.2,
             )
 
-            resp = self._chamar_com_fallback(self.model_name, [prompt], config_obj)
+            try:
+                resp = self._chamar_com_fallback(self.model_name, [prompt], config_obj)
+            except QuotaExhaustedError as e_quota:
+                e_quota.contexto = "segmento"
+                e_quota.indice = sessao.ordem
+                e_quota.total = len(agenda.sessoes)
+                raise
 
             if not resp or not resp.parsed:
                 raise ValueError(f"Falha ao analisar a palestra #{sessao.ordem}: {sessao.titulo_palestra}")
