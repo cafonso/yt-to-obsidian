@@ -17,7 +17,11 @@ def obter_catalogo_zotero_seguro(
     """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
     if not ativado:
         return None
-    destino = Path(zotero_dir) if zotero_dir else config.ZOTERO_DATA_DIR
+    bruto = zotero_dir if zotero_dir is not None else config.ZOTERO_DATA_DIR
+    if not bruto:
+        logger.debug("Diretório Zotero não configurado, a ignorar.")
+        return None
+    destino = Path(bruto)
     if not destino.exists():
         logger.debug("Diretório Zotero inexistente, a ignorar: %s", destino)
         return None
