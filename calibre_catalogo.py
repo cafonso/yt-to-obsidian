@@ -59,6 +59,7 @@ class LivroCalibre:
     ficheiros: list[str] = field(default_factory=list)
     formatos: list[str] = field(default_factory=list)
     biblioteca_url_nome: str = ""
+    adicionado_em: str | None = None
 
     def __post_init__(self) -> None:
         if not self.formatos and self.ficheiros:
@@ -247,6 +248,7 @@ def ler_livros_calibredb(
     biblioteca_path: str | Path | None = None,
     runner: Callable[[list[str]], str] | None = None,
 ) -> list[LivroCalibre]:
+    
     """Executa `calibredb list --for-machine` e devolve os livros."""
     biblioteca_path = _resolver_biblioteca_path(biblioteca_path)
     cmd = [
@@ -254,18 +256,18 @@ def ler_livros_calibredb(
         "list",
         "--for-machine",
         "--fields",
-        "id,title,authors,formats",
+        "id,title,authors,formats,timestamp",
     ]
     if biblioteca_path is not None:
         cmd.extend(["--with-library", str(biblioteca_path)])
 
     raw_json = (_default_runner if runner is None else runner)(cmd)
     dados = json.loads(raw_json)
-
     livros: list[LivroCalibre] = []
     for item in dados:
         autores = _separar_autores_calibre(item.get("authors", ""))
         ficheiros, formatos = _extrair_ficheiros_e_formatos(item.get("formats"))
+        adicionado_raw = str(item.get("timestamp") or "").strip()
         livros.append(
             LivroCalibre(
                 book_id=int(item["id"]),
@@ -274,6 +276,7 @@ def ler_livros_calibredb(
                 ficheiros=ficheiros,
                 formatos=formatos,
                 biblioteca_url_nome=biblioteca_url_nome,
+                adicionado_em=adicionado_raw or None,
             )
         )
     return livros
@@ -441,6 +444,7 @@ def _carregar_livros_de_snapshot(
         gerado_em = float(payload.get("gerado_em", 0.0))
         if not isinstance(payload.get("livros"), list):
             return None
+        
         livros = [
             LivroCalibre(
                 book_id=int(item["book_id"]),
@@ -451,7 +455,13 @@ def _carregar_livros_de_snapshot(
                 biblioteca_url_nome=str(
                     item.get("biblioteca_url_nome") or biblioteca_url_nome
                 ),
+                adicionado_em=(
+                    str(item["adicionado_em"]).strip()
+                    if item.get("adicionado_em")
+                    else None
+                ),
             )
+            
             for item in payload["livros"]
         ]
         return gerado_em, livros

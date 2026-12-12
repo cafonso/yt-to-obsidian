@@ -61,7 +61,10 @@ def _construir_streamlit_fake(
 
     st_mod.sidebar = nullcontext()
     st_mod.tabs = lambda labels: [nullcontext() for _ in labels]
-    st_mod.columns = lambda spec: [nullcontext() for _ in spec]
+    st_mod.columns = lambda spec: [
+        nullcontext() for _ in (range(spec) if isinstance(spec, int) else spec)
+    ]
+    st_mod.expander = lambda label, **kwargs: nullcontext()
 
     st_mod.text_input = lambda label, value="", **kwargs: (
         vault_path if "Vault" in label else value
@@ -69,6 +72,7 @@ def _construir_streamlit_fake(
     st_mod.date_input = lambda label, value=None, **kwargs: (
         value or datetime.date(2026, 11, 29)
     )
+    st_mod.number_input = lambda label, value=0, **kwargs: value
     st_mod.selectbox = lambda label, options, index=0, **kwargs: options[index]
     st_mod.checkbox = lambda label, value=False, **kwargs: value
     st_mod.text_area = lambda label, value="", **kwargs: urls_texto

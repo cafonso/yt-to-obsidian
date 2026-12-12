@@ -69,6 +69,12 @@ class _FakeStreamlit:
     def checkbox(self, label, value=False, **kwargs):
         return value
 
+    def number_input(self, label, value=0, **kwargs):
+        return value
+
+    def expander(self, label, **kwargs):
+        return _DummyCtx()
+
     def text_area(self, label, **kwargs):
         return self.urls_input
 

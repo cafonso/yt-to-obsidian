@@ -9,6 +9,15 @@ from typing import Optional
 
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
+from sincronizacao_obras_estado import (
+    descrever_ultima_sincronizacao,
+    resolver_caminho_estado_sincronizacao,
+)
+from vault.actualizar_fichas_obras import (
+    DEFAULT_FALLBACK_DIAS,
+    executar_sincronizacao_obras_padrao,
+    formatar_resumo_sincronizacao_obras,
+)
 from zotero_catalogo import CatalogoZotero
 
 
@@ -575,6 +584,7 @@ def menu_interativo(
         print("7. Ver / limpar cache local de respostas LLM")
         print("8. Mudar biblioteca do Calibre")
         print("9. Atualizar notas de Pessoas com catálogo Calibre")
+        print("10. Sincronizar obras (Calibre + Zotero)")
         print("0. Sair")
         print("=" * 50)
 
@@ -671,6 +681,29 @@ def menu_interativo(
                 f"Com livros no Calibre: {stats['com_correspondencia']} | "
                 f"Notas atualizadas: {stats['atualizadas']}"
             )
+        elif opcao == "10":
+            estado_path = resolver_caminho_estado_sincronizacao()
+            ultima_desc = descrever_ultima_sincronizacao(
+                estado_path, fallback_dias=DEFAULT_FALLBACK_DIAS
+            )
+            print(f"\n🔄 Última sincronização: {ultima_desc} ({estado_path.as_posix()})")
+            resp = input("Executar sincronização agora? [S/n]: ").strip().lower()
+            if resp in ("n", "nao", "não"):
+                print("Sincronização cancelada.")
+            else:
+                resultado, estado_efetivo = executar_sincronizacao_obras_padrao(
+                    writer, caminho_estado=estado_path
+                )
+                ha_alteracoes = bool(
+                    resultado.reconciliacao.fichas_alteradas or resultado.fichas_criadas
+                )
+                print(
+                    formatar_resumo_sincronizacao_obras(
+                        resultado,
+                        estado_efetivo,
+                        incluir_ficheiros=ha_alteracoes,
+                    )
+                )
         elif opcao == "0":
             print("\nAté breve!")
             break
@@ -700,6 +733,37 @@ def main() -> None:
         "--atualizar-pessoas-calibre",
         action="store_true",
         help="Percorre todas as notas em Pessoas/ e adiciona/atualiza a secção ### 📚 No Calibre",
+    )
+    parser.add_argument(
+        "--sincronizar-obras",
+        action="store_true",
+        help="Reconcilia fichas de obras com Calibre/Zotero e cria fichas para novidades recentes",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simula a sincronização de obras sem gravar alterações nem atualizar o estado",
+    )
+    parser.add_argument(
+        "--sem-novas",
+        action="store_true",
+        help="Na sincronização de obras, reconcilia apenas fichas existentes sem criar novas",
+    )
+    parser.add_argument(
+        "--fallback-dias",
+        type=int,
+        default=DEFAULT_FALLBACK_DIAS,
+        help="Dias de recuo para novidades na primeira sincronização (default: 7)",
+    )
+    parser.add_argument(
+        "--estado",
+        default=None,
+        help="Caminho do ficheiro JSON de estado da sincronização de obras",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Mostra detalhes completos no resumo da sincronização de obras",
     )
     parser.add_argument("--forcar", "-f", action="store_true", help="Forçar reprocessamento mesmo se já estiver no histórico")
     parser.add_argument("--split", action="store_true", help="Forçar modo conferência (dividir em notas por palestra)")
@@ -737,7 +801,12 @@ def main() -> None:
 
     if args.limpar_cache:
         limpar_cache_local(cache, confirmar=False)
-        if not args.url and not args.lista and not args.atualizar_pessoas_calibre:
+        if (
+            not args.url
+            and not args.lista
+            and not args.atualizar_pessoas_calibre
+            and not args.sincronizar_obras
+        ):
             return
 
     if args.atualizar_pessoas_calibre:
@@ -746,6 +815,29 @@ def main() -> None:
             f"✓ Pessoas verificadas: {stats['verificadas']} | "
             f"Com livros no Calibre: {stats['com_correspondencia']} | "
             f"Notas atualizadas: {stats['atualizadas']}"
+        )
+        if not args.url and not args.lista and not args.sincronizar_obras:
+            return
+
+    if args.sincronizar_obras:
+        resultado, estado_efetivo = executar_sincronizacao_obras_padrao(
+            writer,
+            criar_novas_recentes=not args.sem_novas,
+            fallback_dias=args.fallback_dias,
+            dry_run=args.dry_run,
+            caminho_estado=args.estado,
+        )
+        incluir_ficheiros = bool(
+            args.verbose
+            or resultado.reconciliacao.fichas_alteradas
+            or resultado.fichas_criadas
+        )
+        print(
+            formatar_resumo_sincronizacao_obras(
+                resultado,
+                estado_efetivo,
+                incluir_ficheiros=incluir_ficheiros,
+            )
         )
         if not args.url and not args.lista:
             return

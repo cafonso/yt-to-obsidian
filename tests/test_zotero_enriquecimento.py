@@ -23,7 +23,9 @@ def _criar_base_zotero_teste(zotero_dir: Path) -> None:
             CREATE TABLE items (
                 itemID INTEGER PRIMARY KEY,
                 itemTypeID INTEGER,
-                key TEXT
+                key TEXT,
+                dateAdded TEXT
+                
             );
             CREATE TABLE itemData (
                 itemID INTEGER,
@@ -53,7 +55,8 @@ def _criar_base_zotero_teste(zotero_dir: Path) -> None:
             INSERT INTO fields VALUES (1, 'title'), (2, 'date'), (3, 'DOI');
 
             -- Artigo principal com PDF em storage/
-            INSERT INTO items VALUES (10, 1, 'ITEMKEY1');
+            INSERT INTO items VALUES (10, 1, 'ITEMKEY1', '2024-01-01 00:00:00');
+            INSERT INTO items VALUES (20, 3, 'ATTKEY1', '2024-01-01 00:00:00');
             INSERT INTO itemDataValues VALUES
                 (1, 'code2vec: Learning Distributed Representations of Code', 'code2vec learning distributed representations of code'),
                 (2, '2018-10-30', '2018-10-30'),
@@ -64,7 +67,6 @@ def _criar_base_zotero_teste(zotero_dir: Path) -> None:
             INSERT INTO itemCreators VALUES (10, 1, 0), (10, 2, 1);
 
             -- Anexo PDF em storage/ATTKEY1/
-            INSERT INTO items VALUES (20, 3, 'ATTKEY1');
             INSERT INTO itemAttachments VALUES (
                 20, 10, 1, 'application/pdf', 'storage:code2vec.pdf'
             );

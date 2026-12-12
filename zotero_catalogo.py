@@ -43,6 +43,7 @@ class EntradaZotero:
     data: str = ""
     doi: str = ""
     anexos_pdf: list[AnexoPdfZotero] = field(default_factory=list)
+    data_adicao: str = ""
 
     @property
     def uri_pdf_principal(self) -> Optional[str]:
@@ -187,6 +188,7 @@ class CatalogoZotero:
                         i.itemID,
                         i.key,
                         it.typeName,
+                        i.dateAdded AS date_added,
                         GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'title' THEN idv.value END) AS title,
                         GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'date' THEN idv.value END) AS date_val,
                         GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'DOI' THEN idv.value END) AS doi
@@ -267,6 +269,7 @@ class CatalogoZotero:
                             data=_limpar_data_zotero(row["date_val"]),
                             doi=_normalizar_doi(row["doi"] or ""),
                             anexos_pdf=anexos_pdf,
+                            data_adicao=str(row["date_added"] or "").strip(),
                         )
                     )
             finally:

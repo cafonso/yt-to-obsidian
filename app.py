@@ -1,4 +1,5 @@
 import io
+import inspect
 import datetime
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -10,6 +11,17 @@ import config
 
 from extrator import YouTubeExtractor, extrair_id_youtube
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
+from sincronizacao_obras_estado import (
+    descrever_ultima_sincronizacao,
+    resolver_caminho_estado_sincronizacao,
+)
+from vault.actualizar_fichas_obras import (
+    DEFAULT_CRIAR_NOVAS_RECENTES,
+    DEFAULT_DRY_RUN,
+    DEFAULT_FALLBACK_DIAS,
+    executar_sincronizacao_obras_padrao,
+    formatar_resumo_sincronizacao_obras,
+)
 from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
 
@@ -39,6 +51,22 @@ else:
 
 def _obter_catalogo_zotero_app() -> object | None:
     return _resolver_catalogo_zotero()
+
+
+def _criar_vault_writer_app(
+    vault_path: str,
+    *,
+    validar_links: bool,
+    biblioteca_calibre: object,
+    catalogo_zotero: object | None,
+) -> ObsidianVaultWriter:
+    kwargs_writer = {
+        "validar_links": validar_links,
+        "biblioteca_calibre": biblioteca_calibre,
+    }
+    if catalogo_zotero is not None and "catalogo_zotero" in inspect.signature(ObsidianVaultWriter.__init__).parameters:
+        kwargs_writer["catalogo_zotero"] = catalogo_zotero
+    return ObsidianVaultWriter(vault_path, **kwargs_writer)
 
 
 class StreamlitLogStream(io.TextIOBase):
@@ -165,8 +193,13 @@ with st.sidebar:
 # ==============================================================================
 st.title("🧠 YouTube to Obsidian Knowledge Graph")
 
-tab_processar, tab_revisao, tab_historico = st.tabs(
-    ["▶️ Processar Vídeos", "🔍 Revisão de Canonicalização", "📚 Histórico"]
+tab_processar, tab_obras, tab_revisao, tab_historico = st.tabs(
+    [
+        "▶️ Processar Vídeos",
+        "📚 Sincronizar Obras",
+        "🔍 Revisão de Canonicalização",
+        "📚 Histórico",
+    ]
 )
 
 # ------------------------------------------------------------------------------
@@ -214,17 +247,12 @@ with tab_processar:
                 analyzer = VideoAnalyzer(vault_path=vault_path)
                 
                 catalogo_zotero = _resolver_catalogo_zotero()
-                
-                import inspect
-
-                kwargs_writer = {
-                    "validar_links": validar_links,
-                    "biblioteca_calibre": biblioteca_calibre,
-                }
-                if catalogo_zotero is not None and "catalogo_zotero" in inspect.signature(ObsidianVaultWriter.__init__).parameters:
-                    kwargs_writer["catalogo_zotero"] = catalogo_zotero
-
-                writer = ObsidianVaultWriter(vault_path, **kwargs_writer)
+                writer = _criar_vault_writer_app(
+                    vault_path,
+                    validar_links=validar_links,
+                    biblioteca_calibre=biblioteca_calibre,
+                    catalogo_zotero=catalogo_zotero,
+                )
 
                 
                 
@@ -292,7 +320,101 @@ with tab_processar:
 
 
 # ------------------------------------------------------------------------------
-# ABA 2: REVISÃO DE CANONICALIZAÇÃO (revisao.md)
+# ABA 2: SINCRONIZAR OBRAS (CALIBRE + ZOTERO)
+# ------------------------------------------------------------------------------
+with tab_obras:
+    estado_sync_path = resolver_caminho_estado_sincronizacao()
+    ultima_sync_desc = descrever_ultima_sincronizacao(
+        estado_sync_path, fallback_dias=DEFAULT_FALLBACK_DIAS
+    )
+
+    col_sync_btn, col_sync_info = st.columns([1, 3])
+    with col_sync_btn:
+        sincronizar_obras_btn = st.button(
+            "🔄 Sincronizar obras",
+            type="primary",
+            width="content",
+        )
+    with col_sync_info:
+        st.caption(
+            f"Última sincronização: `{ultima_sync_desc}` | Estado: `{estado_sync_path.as_posix()}`"
+        )
+
+    with st.expander("Opções de sincronização", expanded=False):
+        col_opt1, col_opt2, col_opt3 = st.columns([1, 1, 1])
+        with col_opt1:
+            dry_run_obras = st.checkbox(
+                "Dry-run (simular sem gravar)",
+                value=DEFAULT_DRY_RUN,
+            )
+        with col_opt2:
+            criar_novas_obras = st.checkbox(
+                "Criar fichas recentes",
+                value=DEFAULT_CRIAR_NOVAS_RECENTES,
+            )
+        with col_opt3:
+            fallback_dias_obras = int(
+                st.number_input(
+                    "Fallback (dias)",
+                    min_value=1,
+                    max_value=365,
+                    value=DEFAULT_FALLBACK_DIAS,
+                    step=1,
+                )
+            )
+
+    if sincronizar_obras_btn:
+        catalogo_zotero_atual = _resolver_catalogo_zotero()
+        writer_obras = _criar_vault_writer_app(
+            vault_path,
+            validar_links=validar_links,
+            biblioteca_calibre=biblioteca_calibre,
+            catalogo_zotero=catalogo_zotero_atual,
+        )
+        resultado_sync, estado_efetivo = executar_sincronizacao_obras_padrao(
+            writer_obras,
+            catalogo_zotero=catalogo_zotero_atual,
+            criar_novas_recentes=criar_novas_obras,
+            fallback_dias=fallback_dias_obras,
+            dry_run=dry_run_obras,
+            caminho_estado=estado_sync_path,
+        )
+        resumo_sync = formatar_resumo_sincronizacao_obras(
+            resultado_sync,
+            estado_efetivo,
+        )
+        if resultado_sync.dry_run:
+            st.info(resumo_sync)
+        else:
+            st.success(resumo_sync)
+
+        rec = resultado_sync.reconciliacao
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("Reconciliadas", f"{rec.atualizadas}/{rec.total_fichas}")
+        with c2:
+            st.metric("Novas criadas", resultado_sync.novas_criadas)
+        with c3:
+            st.metric("Calibre", rec.matches_calibre)
+        with c4:
+            st.metric("Zotero", rec.matches_zotero)
+
+        itens_detalhe = [
+            {"Ação": "Alterada", "Ficheiro": nome}
+            for nome in rec.fichas_alteradas
+        ] + [
+            {"Ação": "Criada", "Ficheiro": nome}
+            for nome in resultado_sync.fichas_criadas
+        ]
+        with st.expander("Detalhes de fichas alteradas e criadas", expanded=bool(itens_detalhe)):
+            if itens_detalhe:
+                st.dataframe(itens_detalhe, width="stretch", hide_index=True)
+            else:
+                st.caption("Sem alterações ou novas fichas nesta execução.")
+
+
+# ------------------------------------------------------------------------------
+# ABA 3: REVISÃO DE CANONICALIZAÇÃO (revisao.md)
 # ------------------------------------------------------------------------------
 with tab_revisao:
     _, _, revisao_path = _resolver_caminhos_canonicalizacao(vault_path)
