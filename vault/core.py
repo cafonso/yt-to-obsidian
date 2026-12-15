@@ -125,6 +125,27 @@ def _finalizar_nome_ficheiro(candidato: str, limite: int = 120) -> str:
     limpo = (limpo[:limite]).rstrip(" .")
     return limpo or "Nota"
 
+_URL_COM_TIL_RE = re.compile(r"(?:https?://|calibre://)\S*~\S*", re.IGNORECASE)
+
+
+def _sanitizar_til_conteudo(conteudo: str) -> str:
+    """Substitui '~' por '-' no texto das notas, preservando URLs que contenham '~'."""
+    if "~" not in conteudo:
+        return conteudo
+
+    urls_preservadas: list[str] = []
+
+    def _guardar_url(match: re.Match[str]) -> str:
+        urls_preservadas.append(match.group(0))
+        return f"__URL_TIL_PLACEHOLDER_{len(urls_preservadas) - 1}__"
+
+    texto_protegido = _URL_COM_TIL_RE.sub(_guardar_url, conteudo)
+    texto_limpo = texto_protegido.replace("~", "-")
+
+    for idx, url in enumerate(urls_preservadas):
+        texto_limpo = texto_limpo.replace(f"__URL_TIL_PLACEHOLDER_{idx}__", url)
+
+    return texto_limpo
 
 def limpar_nome_ficheiro(nome: str, limite: int = 120) -> str:
     """
@@ -132,7 +153,11 @@ def limpar_nome_ficheiro(nome: str, limite: int = 120) -> str:
     Quando o nome excede `limite` caracteres, preserva marcadores de capítulo/parte/episódio
     (ex.: 'Cap. 4', 'Parte 2', 'Ep. 7') sem recorrer a '#'.
     """
+    
+    
+    
     nome_limpo = re.sub(r'[<>:"/\\|?*]', "", nome or "")
+    nome_limpo = (nome_limpo or "").replace("~", "-")
     nome_limpo = re.sub(r"\s+", " ", nome_limpo).strip()
     nome_limpo = nome_limpo.rstrip(" .")
 
@@ -260,9 +285,11 @@ class ObsidianVaultWriter:
         biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
         catalogo_zotero: Optional[CatalogoZotero] = None,
     ):
+        from vault.canais import CanaisWriter
         from vault.conferencias import ConferenciasWriter
         from vault.entidades import EntidadesWriter
         from vault.videos import VideosWriter
+        
 
         self.vault_path = Path(vault_path)
         self.validar_links = validar_links
@@ -289,6 +316,7 @@ class ObsidianVaultWriter:
         self.entidades = EntidadesWriter(self)
         self.videos = VideosWriter(self)
         self.conferencias = ConferenciasWriter(self)
+        self.canais = CanaisWriter(self)
 
         logger.info(
             "Vault inicializado | vault_path=%s | pasta_videos=%s",
@@ -296,13 +324,11 @@ class ObsidianVaultWriter:
             self.pasta_videos.resolve(),
         )
 
-    # ------------------------------------------------------------------
-    # Helpers partilhados
-    # ------------------------------------------------------------------
 
     def _escrever_atomico(self, caminho: Path, conteudo: str) -> None:
         """Escreve um ficheiro UTF-8 de forma atómica no mesmo sistema de ficheiros."""
         caminho.parent.mkdir(parents=True, exist_ok=True)
+        conteudo_limpo = _sanitizar_til_conteudo(conteudo)
         tmp_path: Optional[Path] = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -315,7 +341,7 @@ class ObsidianVaultWriter:
                 delete=False,
             ) as tmp_file:
                 tmp_path = Path(tmp_file.name)
-                tmp_file.write(conteudo)
+                tmp_file.write(conteudo_limpo)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
 
@@ -327,9 +353,8 @@ class ObsidianVaultWriter:
                 except OSError:
                     pass
             raise
-    
-    
-    
+            
+            
     def _inserir_antes_resenha(self, conteudo: str, bloco_novo: str) -> str | None:
         """Insere bloco_novo antes da secção '# Resenha do dia' preservando separadores anteriores."""
         match = re.search(r"(#\s+Resenha do [Dd]ia)", conteudo)
@@ -350,7 +375,8 @@ class ObsidianVaultWriter:
 
         if seccao_titulo in conteudo:
             padrao = re.escape(seccao_titulo) + r"\n+"
-            substituicao = lambda _m: f"{seccao_titulo}\n- {novo_link}\n"
+            def substituicao(_m):
+                return f"{seccao_titulo}\n- {novo_link}\n"
             novo_conteudo, count = re.subn(padrao, substituicao, conteudo, count=1)
             if count > 0:
                 return novo_conteudo
@@ -638,6 +664,12 @@ class ObsidianVaultWriter:
     # Delegação: Vídeos
     # ------------------------------------------------------------------
 
+    def atualizar_indice_canal(self, nome_canal: Optional[str]) -> Optional[Path]:
+        return self.canais.atualizar_canal(nome_canal)
+
+    def atualizar_indices_canais(self) -> List[Path]:
+        return self.canais.atualizar_todos_canais()
+        
     def _resolver_video_citado(
         self,
         video: VideoCitado,

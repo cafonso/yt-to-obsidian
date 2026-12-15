@@ -175,6 +175,7 @@ def processar_um_video(
     data_leitura: Optional[str] = None,
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
+    forcar_direto: bool = False,
 ) -> bool:
     if not data_leitura:
         data_leitura = datetime.date.today().isoformat()
@@ -197,6 +198,15 @@ def processar_um_video(
     try:
         print("1/3 📥 A recolher metadados e transcrição do YouTube...")
         dados_video = extrator.extrair_tudo(url)
+        if not forcar_direto and (
+            dados_video.get("is_live") or dados_video.get("live_status") in ("is_live", "is_upcoming")
+        ):
+            titulo = dados_video.get("titulo") or url
+            print(
+                f"⏭️ Transmissão ao vivo / instável detetada ({titulo}) — a saltar este vídeo "
+                "para não bloquear o processamento (poderá ser tentado novamente mais tarde)."
+            )
+            return False
         print(f"    ✓ Título: {dados_video['titulo']}")
         print(f"    ✓ Canal: {dados_video['canal']}")
         if dados_video.get("transcricao"):

@@ -537,7 +537,7 @@ if __name__ == "__main__":
             biblioteca_url_nome=config.BIBLIOTECA_CALIBRE_PADRAO.url_nome,
         )
         if ctx_calibre.aviso:
-            log.warning(ctx_calibre.aviso)
+            logger.warning(ctx_calibre.aviso)
 
     cat_calibre = ctx_calibre.catalogo if ctx_calibre else None
     cat_zotero = obter_catalogo_zotero_seguro(ativado=config.ZOTERO_ATIVADO)

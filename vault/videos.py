@@ -130,7 +130,7 @@ class VideosWriter:
             data_leitura = datetime.date.today().isoformat()
 
         nome_base = limpar_nome_ficheiro(analise.titulo_sugerido or dados_video.get("titulo", "Video"))
-        nome_ficheiro = f"{nome_base}.md"
+        #nome_ficheiro = f"{nome_base}.md"
         url_video = (dados_video.get("url") or "").strip()
         vid_id = extrair_id_youtube(url_video) if url_video else None
         caminho_video = _resolver_caminho_nota_video(
@@ -318,5 +318,8 @@ class VideosWriter:
             enriquecimentos_obras=enriquecimentos_obras,
             
         )
+        canal_video = (dados_video.get("canal") or "").strip()
+        if canal_video and hasattr(self.core, "canais"):
+            self.core.canais.atualizar_canal(canal_video)
 
         return caminho_video
