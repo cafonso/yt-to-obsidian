@@ -9,7 +9,7 @@ from vault_writer import ObsidianVaultWriter
 
 from types import SimpleNamespace
 
-from models import PalestraAnalise, VideoCitado
+from models import PalestraAnalise
 
 
 @pytest.fixture

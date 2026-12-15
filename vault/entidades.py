@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
+from typing import TYPE_CHECKING, Any, Iterable, List
 from pathlib import Path
 import config
 from calibre_enriquecimento import EnriquecimentoLivro

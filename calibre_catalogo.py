@@ -9,6 +9,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
+import hashlib
 
 EstadoMatch = Literal["encontrado", "ambiguo", "nao_encontrado"]
 
@@ -26,9 +27,6 @@ def _resolver_biblioteca_path(biblioteca_path: str | Path | None) -> Path | None
     return None
     
 MAX_CANDIDATOS_SUBTITULO_PADRAO = 3
-
-
-import hashlib
 
 
 def _slug_biblioteca(valor: str) -> str:

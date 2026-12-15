@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from pydantic import BaseModel
 import pytest
 
 import analyzer as analyzer_mod
@@ -316,7 +315,7 @@ def test_retoma_pipeline_real_apos_falha_na_consolidacao(
 
     monkeypatch.setattr(va, "_chamar_com_fallback", fake_chamar)
 
-    orig_consolidar = va._consolidar_segmentos
+    # orig_consolidar = va._consolidar_segmentos
     def interceptar_consolidar(dados_arg, segs_analisados, forcar=False):
         chamadas_consolidacao.append(len(segs_analisados))
         if deve_falhar_consolidacao:

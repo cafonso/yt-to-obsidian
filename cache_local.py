@@ -3,8 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type, TypeVar
-from pydantic import BaseModel, Field
+from typing import Any, Dict, Optional, Type, TypeVar
+from pydantic import BaseModel
 
 import config
 from models import EstadoPipeline, ScoutResultado

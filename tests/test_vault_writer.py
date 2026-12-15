@@ -36,7 +36,7 @@ def _extrair_frontmatter(texto_md: str) -> dict:
 
 
 def test_vault_writer_criacao_pastas(temp_vault: Path):
-    writer = ObsidianVaultWriter(str(temp_vault))
+    ObsidianVaultWriter(str(temp_vault))
 
     # Verifica se as subpastas essenciais foram criadas automaticamente
     assert (temp_vault / "Videos").exists()

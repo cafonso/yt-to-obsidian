@@ -44,7 +44,8 @@ _cache_resource = getattr(st, "cache_resource", None)
 if callable(_cache_resource):
     _cache_resource = _cache_resource(show_spinner=False)
 else:
-    _cache_resource = lambda fn: fn
+    def _cache_resource(fn):
+        return fn
 
 
 @_cache_resource
@@ -218,12 +219,12 @@ with tab_processar:
 
     if iniciar:
         linhas_raw = []
-        for l in urls_texto.splitlines():
-            l_limpa = l.strip()
-            if l_limpa and not l_limpa.startswith("#"):
+        for linha in urls_texto.splitlines():
+            linha_limpa = linha.strip()
+            if linha_limpa and not linha_limpa.startswith("#"):
                 # Divide por espaços e pega apenas no primeiro item (o URL limpo),
                 # ignorando flags coladas à frente como --forcar ou --unico
-                url_puro = l_limpa.split()[0]
+                url_puro = linha_limpa.split()[0]
                 linhas_raw.append(url_puro)
 
         if not linhas_raw:

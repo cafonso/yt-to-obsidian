@@ -24,7 +24,7 @@ import re
 import os
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -278,8 +278,8 @@ class Canonicalizer:
             if self.revisao_path.exists():
                 conteudo_atual = self.revisao_path.read_text(encoding="utf-8")
                 linhas_existentes = [
-                    l.strip() for l in conteudo_atual.splitlines()
-                    if l.strip() and l.strip() != cabecalho
+                    linha.strip() for linha in conteudo_atual.splitlines()
+                    if linha.strip() and linha.strip() != cabecalho
                 ]
 
             # Conjunto para deduplicar pela assinatura do par (ignora variações de score)

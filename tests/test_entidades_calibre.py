@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import List
 
-from models import ObraCitada
 from vault.entidades import (
     EntidadesWriter,
     _chave_dedup,
