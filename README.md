@@ -1,6 +1,6 @@
 # 🧠 YouTube to Obsidian Knowledge Graph
 
-Ferramenta automatizada de PKM (*Personal Knowledge Management*) para transformar vídeos e conferências do YouTube num grafo de conhecimento atómico, denso e bidirecional no Obsidian, potenciado pelo Google Gemini.
+Ferramenta automatizada de PKM (*Personal Knowledge Management*) para transformar vídeos e conferências do YouTube num grafo de conhecimento atómico, denso e bidirecional no Obsidian, potenciado pelo Google Gemini com fallback automático para Groq quando a quota se esgota.
 
 ## 🌟 O que a Ferramenta Extrai Sistematicamente
 
@@ -26,18 +26,22 @@ O projeto utiliza `pyproject.toml` (padrão PEP 621) gerido nativamente pelo `uv
 
 ### Sincronizar o ambiente virtual e instalar dependências principais e de desenvolvimento
 
-```
-bash
+```bash
 uv sync
 ```
+
 ### Instalar também a interface web (Streamlit) ou transcrição local com Whisper
-```Bash
+
+```bash
 uv sync --extra ui
 uv sync --extra audio
 ```
+
+> O fallback Groq (análise) e o Groq Whisper (transcrição) não precisam do extra `audio` — usam a API do Groq.
+
 ## ⚙️ Configuração Inicial
 
-> Não existe (ainda) script de setup automático. A configuração faz-se por um ficheiro `.env` na raiz do projeto, ao lado do `config.py` — é lido automaticamente no import, com `override=False` (variáveis reais do ambiente ganham sobre o `.env`). O `.env` está no `.gitignore`; quem clonar tem de o criar.
+> Não existe (ainda) script de setup automático. Cria o ficheiro `.env` na raiz do projeto, ao lado do `config.py` — é lido automaticamente no import, com `override=False` (variáveis reais do ambiente ganham sobre o `.env`). O `.env` está no `.gitignore`; quem clonar tem de o criar.
 
 ### Pré-requisitos
 
@@ -45,6 +49,7 @@ uv sync --extra audio
 - **`uv`** — [instalação](https://docs.astral.sh/uv/getting-started/installation/).
 - **`ffmpeg`** no `PATH` — necessário para o fallback de áudio e para o fatiamento Map-Reduce de vídeos longos.
 - **Chave da API Gemini** — [Google AI Studio](https://aistudio.google.com/apikey).
+- **Chave da API Groq** (opcional, mas recomendada) — [console.groq.com](https://console.groq.com/keys). Usada como fallback de análise e para transcrição Whisper quando não há legendas.
 
 Verificação rápida:
 ```powershell
@@ -100,6 +105,11 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # FALLBACK_MODEL=gemini-3.5-flash-lite
 # MODELO_SCOUT=gemini-2.5-flash-lite
 
+# --- Groq (opcional; fallback de quota + Whisper) ---
+# GROQ_API_KEY=gsk_...
+# GROQ_MODEL=openai/gpt-oss-20b          # ou meta-models/muse-spark-open, etc.
+# Modelos de áudio (Whisper) são detetados automaticamente se disponíveis
+
 # --- Cache local de respostas LLM (opcional) ---
 # CACHE_ATIVO=1
 # CACHE_DIR_NAME=.cache_llm
@@ -118,6 +128,25 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # GEMINI_MAX_TENTATIVAS=5
 # GEMINI_BACKOFF_BASE=5.0
 # GEMINI_BACKOFF_TETO=120.0
+```
+
+## 🔄 Fallback de Quota e Transcrição
+
+Quando a quota do Gemini se esgota, a ferramenta tenta automaticamente:
+
+1. O modelo Gemini lite (se configurado em `FALLBACK_MODEL`).
+2. O modelo Groq (se `GROQ_API_KEY` estiver definida).
+
+Quando o YouTube não disponibiliza legendas:
+
+1. Descarrega o áudio com `yt-dlp` + `ffmpeg`.
+2. Tenta transcrever com **Groq Whisper** (rápido e não consome quota Gemini).
+3. Se o Groq Whisper falhar, envia o áudio ao Gemini (comportamento antigo).
+
+Para ver os modelos disponíveis na tua conta Groq:
+
+```powershell
+uv run pytest tests/test_modelos_groq.py -v -s
 ```
 
 ### Verificar a configuração
@@ -163,74 +192,52 @@ Já no `.gitignore`:
 - O `cookies.txt` (opcional, para contornar bloqueios do YouTube) é procurado no **cwd**, não na raiz do projeto. Se o usar, coloque-o na pasta de onde corre o `main.py`.
 - O código usa `pathlib.Path`; funciona em Windows, Linux e macOS. Os exemplos acima usam caminhos Windows por ser o ambiente de referência.
 
+## 🚀 Uso
 
 ### 1. Abrir o Menu Interativo
-```
-Bash
+```bash
 uv run python main.py
 ```
+
 ### 2. Processar 1 vídeo diretamente
-```
-Bash
+```bash
 uv run python main.py "https://www.youtube.com/watch?v=..."
 ```
+
 ### 3. Processar vídeos de uma lista (apenas os novos)
-```
-Bash
+```bash
 uv run python main.py --lista lista_videos.txt
 ```
+
 ### 4. Forçar reprocessamento de vídeos anteriores com as novas regras
-```
-Bash
+```bash
 uv run python main.py --lista lista_videos.txt --forcar
 ```
+
 ### 5. Forçar modo conferência (dividir em notas por palestra) ou nota única
-```
-Bash
+```bash
 uv run python main.py "https://www.youtube.com/watch?v=..." --split
 uv run python main.py "https://www.youtube.com/watch?v=..." --unico
 ```
-### 6. Usar a interface web
-```
-Bash
+
+### 6. Interface web (Streamlit)
+```bash
 uv run streamlit run app.py
 ```
-### 7. 🧪 Executar Testes Automatizados
-A suíte de testes unitários e de integração (com simulação de cofres Obsidian temporários) está em tests/:
+
+## 🏗️ Arquitetura
 
 ```
-Bash
-uv run pytest
-```
-## 📅 Integração com o Diário (YYYY-MM-DD.md)
-Data de leitura vs. publicação: Regista a entrada na data de visualização (hoje por defeito, ou a data indicada na lista com # YYYY-MM-DD), mantendo no metadado do vídeo a data original de publicação.
-
-Preservação total: Nunca apaga o que escreveste manualmente; injeta o bloco antes de # Resenha do dia (ou no fim do ficheiro).
-
-## 🛡️ Arquitetura Anti-Bloqueio & Vídeos Longos
-Fallback de áudio: Se o YouTube bloquear o endpoint de legendas, descarrega o áudio leve (.m4a) via yt-dlp e envia para o Gemini (há também o utilitário som-para-txt.py para transcrição local com faster-whisper).
-
-Pipeline Map-Reduce & The Scout: Vídeos longos são segmentados (ffmpeg para áudio ou fatiamento temporal para texto). Se for conferência com vários oradores, o The Scout mapeia a agenda e gera notas por palestra ligadas a um Índice MOC.
-
-## 📚 Integração com o Calibre e Zotero
-
-- **Calibre:** Ao persistir obras citadas em `Livros/`, o `ObsidianVaultWriter` consulta o catálogo local do Calibre (com cache em `.cache/` por biblioteca, configurável em `config.py` via `CALIBRE_LIBRARY_PATH`, `CALIBRE_LIBRARY_URL_NAME` e `CALIBRE_CACHE_DIR`). Quando encontra correspondência (ou outros livros do mesmo autor), acrescenta/atualiza a secção `### 📚 Calibre` na nota da obra.
-- **Zotero:** Tanto na CLI/menu interativo (`main.py`) como na interface web (`app.py`), o catálogo local do Zotero é resolvido via `_resolver_catalogo_zotero()` e passado ao `ObsidianVaultWriter` para cruzar artigos e referências citadas. No `app.py`, o catálogo é mantido em cache (`@_cache_resource`) e o respetivo estado/contagem de itens é apresentado na barra lateral.
-
-## 📁 Estrutura da aplicação
-
-
-```
-├── analyzer.py                   # Comunicação com Gemini, retries/backoff, Map-Reduce e Scout
-├── app.py                        # Interface web em Streamlit (processar, revisão, histórico)
-├── cache_local.py                # Cache local de respostas LLM
-├── calibre_catalogo.py           # Leitura e cache em snapshot do catálogo Calibre por biblioteca
-├── calibre_enriquecimento.py     # Cruzamento de obras citadas com o catálogo Calibre
-├── canonicalizer.py              # Resolução determinística e fuzzy match de entidades
-├── config.py                     # Configurações centralizadas, thresholds e bibliotecas Calibre
-├── extrator.py                   # Extração de metadados, legendas e fatiamento via yt-dlp/ffmpeg
-├── lote_processamento.py         # Classificação e estatísticas de processamento em lote
-├── main.py                       # CLI, menu interativo e orquestração do pipeline
+.
+├── analyzer.py                   # Análise com Gemini + fallback Groq (Map-Reduce, Scout)
+├── app.py                        # Interface Streamlit
+├── cache_local.py                # Cache de respostas LLM + estado do pipeline
+├── calibre_catalogo.py           # Leitura e cache do catálogo Calibre
+├── calibre_enriquecimento.py     # Enriquecimento de obras com Calibre
+├── canonicalizer.py              # Canonicalização de entidades (rapidfuzz)
+├── config.py                     # Configuração via .env
+├── extrator.py                   # Extração de metadados, legendas e áudio (yt-dlp + Groq Whisper)
+├── main.py                       # CLI e menu interativo
 ├── models.py                     # Esquemas Pydantic para Structured Outputs
 ├── README.md                     # Documentação do projeto
 ├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
@@ -261,6 +268,8 @@ Pipeline Map-Reduce & The Scout: Vídeos longos são segmentados (ffmpeg para á
     ├── test_enriquecimento_livros_citados.py
     ├── test_estatisticas_lote.py
     ├── test_fallback.py
+    ├── tests/test_groq_rapido.py
+    ├── test_modelos_groq.py
     ├── test_main_casos_limite.py
     ├── test_main_lista_split.py
     ├── test_main_menu_opcao1.py
@@ -277,17 +286,15 @@ Pipeline Map-Reduce & The Scout: Vídeos longos são segmentados (ffmpeg para á
     ├── test_videos_citados_em_conferencia.py
     └── test_zotero_enriquecimento.py
 ```
+
 ## 🗂️ Cofre Obsidian
+
+```
 Videos/ (e subpastas por conferência com respetivo MOC)
-
 Pessoas/, Organizações/, Livros/, Temas/, Artefactos/
-
 .canonicalizacao/ — estado por cofre, gerado automaticamente:
-
-aliases.yaml — dicionário de aliases (aprendido ao longo do tempo)
-
-decisoes.jsonl — auditoria de cada fusão
-
-revisao.md — pares ambíguos para confirmação manual
-
+  aliases.yaml — dicionário de aliases (aprendido ao longo do tempo)
+  decisoes.jsonl — auditoria de cada fusão
+  revisao.md — pares ambíguos para confirmação manual
 YYYY-MM-DD.md (Notas diárias)
+```

@@ -44,6 +44,11 @@ MODELO_GEMINI = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "gemini-3.5-flash-lite")
 MODELO_SCOUT = os.environ.get("MODELO_SCOUT", "gemini-2.5-flash-lite")
 
+# Fallback
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_ATIVO = bool(GROQ_API_KEY)
+
 # Parâmetros para processamento de vídeos longos (fatiamento Map-Reduce)
 LIMIAR_VIDEO_LONGO_SEGUNDOS = int(os.environ.get("LIMIAR_VIDEO_LONGO", 45 * 60))  # 45 minutos
 DURACAO_CHUNK_SEGUNDOS = int(os.environ.get("DURACAO_CHUNK", 30 * 60))             # 30 minutos por fatia

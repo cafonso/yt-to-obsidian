@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import urllib.error
 import urllib.request
+import json
+from datetime import datetime
 
 import config
 
@@ -256,3 +258,14 @@ def eh_nome_valido_pessoa(nome: str) -> bool:
         return False
 
     return True
+    
+def registar_chamada_groq(tipo: str = "analise"):
+    """Regista uma chamada ao Groq num ficheiro local (.cache_llm/groq_chamadas.jsonl)."""
+    ficheiro = Path(".cache_llm") / "groq_chamadas.jsonl"
+    ficheiro.parent.mkdir(exist_ok=True)
+    entrada = {
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "tipo": tipo,
+    }
+    with ficheiro.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entrada, ensure_ascii=False) + "\n")

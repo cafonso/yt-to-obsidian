@@ -4,10 +4,10 @@ from typing import Dict, Any, List, Optional
 from google import genai
 from google.genai import types
 from models import (
-    AnaliseVideo, SegmentoAnalise, SinteseGlobal, PessoaMencionada,
-    ArtefactoIA, ObraCitada, VideoCitado, AgendaScout, SessaoScout, PalestraAnalise  # novo
+    AnaliseVideo, SegmentoAnalise, SinteseGlobal, VideoCitado, AgendaScout, SessaoScout, PalestraAnalise  # novo
 )
 import config
+from utils import registar_chamada_groq 
 from extrator import formatar_tempo
 from canonicalizer import Canonicalizer
 import random
@@ -16,6 +16,15 @@ from config import FALLBACK_MODEL
 from cache_local import CacheLocalLLM, GestorEstadoPipeline
 import unicodedata
 from pathlib import Path
+import json
+
+
+
+try:
+    from groq import Groq
+    GROQ_DISPONIVEL = True
+except ImportError:
+    GROQ_DISPONIVEL = False
 
 
 class QuotaExhaustedError(Exception):
@@ -214,6 +223,9 @@ class VideoAnalyzer:
     ):
         self.model_name = model_name or config.MODELO_GEMINI
         self.fallback_model = FALLBACK_MODEL
+        self.groq_client = None
+        if GROQ_DISPONIVEL and config.GROQ_ATIVO:
+            self.groq_client = Groq(api_key=config.GROQ_API_KEY)
         self.client = genai.Client(http_options={'api_version': 'v1beta', 'timeout': 180000})
         self.vault_path = Path(vault_path) if vault_path else Path(config.DEFAULT_VAULT_PATH)
         self.cache = cache if cache is not None else CacheLocalLLM(vault_path=self.vault_path)
@@ -267,21 +279,109 @@ class VideoAnalyzer:
                     flush=True,
                 )
                 time.sleep(espera)
-        
+    
+    def _chamar_groq(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig):
+        """Fallback para Groq. Usa JSON mode + Pydantic para manter o schema.
+    
+        O parâmetro `modelo` tem prioridade. Se for None ou vazio, usa config.GROQ_MODEL.
+        """
+        if not self.groq_client:
+            raise RuntimeError("Cliente Groq não disponível.")
+
+        schema = getattr(config_obj, "response_schema", None)
+        if schema is None:
+            raise ValueError("Schema Pydantic necessário para o fallback Groq.")
+
+        # Prioridade: argumento > config
+        modelo_final = (modelo or "").strip() or config.GROQ_MODEL
+
+        prompt = conteudos[0] if isinstance(conteudos[0], str) else str(conteudos[0])
+
+        system = (
+            "Responde EXCLUSIVAMENTE com um objeto JSON válido que respeite o schema pedido. "
+            "Não incluas markdown, explicações nem texto fora do JSON."
+        )
+
+        try:
+            json_schema = schema.model_json_schema()
+        except Exception:
+            json_schema = {}
+
+        user_prompt = (
+            f"{prompt}\n\nSCHEMA JSON ESPERADO:\n"
+            f"{json.dumps(json_schema, indent=2, ensure_ascii=False)}"
+        )
+
+        try:
+            completion = self.groq_client.chat.completions.create(
+                model=modelo_final,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=getattr(config_obj, "temperature", 0.2),
+                response_format={"type": "json_object"},
+                max_tokens=8192,
+            )
+            raw = completion.choices[0].message.content
+            data = json.loads(raw)
+            parsed = schema.model_validate(data)
+  
+            class _FakeResponse:
+                def __init__(self, parsed):
+                    self.parsed = parsed
+
+            return _FakeResponse(parsed)
+        except Exception as e:
+            raise RuntimeError(f"Falha no Groq ({modelo_final}): {e}") from e
+
 
     def _chamar_com_fallback(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig):
-        """Chama o Gemini com retry no modelo indicado e faz fallback se este falhar."""
+        """Ordem: Gemini principal → Gemini lite → Groq (se disponível).
+
+        Mantém o comportamento original dos testes:
+        - Se ambos os modelos Gemini falharem, levanta RuntimeError com os dois erros.
+        - Só tenta Groq se self.groq_client existir e estiver configurado.
+        """
         try:
             return self._chamar_gemini_com_retry(modelo, conteudos, config_obj)
         except Exception as e_principal:
+            # Tenta o modelo lite (fallback Gemini)
             if self.fallback_model and self.fallback_model != modelo:
                 try:
                     return self._chamar_gemini_com_retry(self.fallback_model, conteudos, config_obj)
                 except Exception as e_fallback:
+                    # Ambos os modelos Gemini falharam → tenta Groq se existir
+                    groq = getattr(self, "groq_client", None)
+                    if groq is not None:
+                        try:
+                            print("    ⚠️ Ambos os modelos Gemini falharam. A tentar Groq...", flush=True)
+                            registar_chamada_groq("analise")
+                            return self._chamar_groq(config.GROQ_MODEL, conteudos, config_obj)
+                        except Exception as e_groq:
+                            raise RuntimeError(
+                                f"Modelo principal '{modelo}' falhou: {e_principal}. "
+                                f"Fallback '{self.fallback_model}' também falhou: {e_fallback}. "
+                                f"Groq também falhou: {e_groq}"
+                            ) from e_principal
+                            
+                    # Sem Groq: comportamento original (preserva ambos os erros)
                     raise RuntimeError(
                         f"Modelo principal '{modelo}' falhou: {e_principal}. "
                         f"Fallback '{self.fallback_model}' também falhou: {e_fallback}"
                     ) from e_principal
+            # Sem modelo lite de fallback
+            groq = getattr(self, "groq_client", None)
+            if groq is not None:
+                try:
+                    print("    ⚠️ Gemini falhou. A tentar Groq...", flush=True)
+                    return self._chamar_groq(config.GROQ_MODEL, conteudos, config_obj)
+                except Exception as e_groq:
+                    raise RuntimeError(
+                        f"Modelo principal '{modelo}' falhou: {e_principal}. "
+                        f"Groq também falhou: {e_groq}"
+                    ) from e_principal
+            # Sem nenhum fallback disponível → propaga o erro original
             raise
 
     def _preparar_contexto_scout(self, dados_video: Dict[str, Any]) -> str:
