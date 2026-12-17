@@ -49,6 +49,11 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_ATIVO = bool(GROQ_API_KEY)
 
+# Fallback2
+DIT_API_KEY = os.environ.get("DIT_API_KEY", "").strip()
+DIT_MODEL = os.environ.get("DIT_MODEL", "google/gpt-6.2-astra")
+DIT_ATIVO = bool(DIT_API_KEY)
+
 # Parâmetros para processamento de vídeos longos (fatiamento Map-Reduce)
 LIMIAR_VIDEO_LONGO_SEGUNDOS = int(os.environ.get("LIMIAR_VIDEO_LONGO", 45 * 60))  # 45 minutos
 DURACAO_CHUNK_SEGUNDOS = int(os.environ.get("DURACAO_CHUNK", 30 * 60))             # 30 minutos por fatia
