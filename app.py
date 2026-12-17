@@ -69,6 +69,14 @@ def _criar_vault_writer_app(
         kwargs_writer["catalogo_zotero"] = catalogo_zotero
     return ObsidianVaultWriter(vault_path, **kwargs_writer)
 
+def _markdown_seguro(html: str) -> None:
+    md_fn = getattr(st, "markdown", None)
+    if not callable(md_fn):
+        return
+    try:
+        md_fn(html, unsafe_allow_html=True)
+    except TypeError:
+        md_fn(html)
 
 class StreamlitLogStream(io.TextIOBase):
     """Captura os prints do pipeline (Scout, Map-Reduce, Retry) e atualiza o painel em tempo real."""
@@ -93,6 +101,20 @@ class StreamlitLogStream(io.TextIOBase):
 # BARRA LATERAL: CONFIGURAÇÃO DO COFRE & OPÇÕES
 # ==============================================================================
 with st.sidebar:
+    _markdown_seguro(
+        """
+        <style>
+        [data-testid="stSidebar"] hr {
+            margin: 0.45rem 0;
+        }
+        [data-testid="stSidebar"] .stMarkdown p,
+        [data-testid="stSidebar"] .stCaption {
+            margin-bottom: 0.25rem;
+        }
+        </style>
+        """
+    )
+    
     st.header("⚙️ Configuração")
 
     vault_path = st.text_input(
@@ -140,14 +162,15 @@ with st.sidebar:
     modo_conf_label = st.selectbox(
         "Modo de Processamento",
         options=[
-            "Automático (Scout em vídeos longos)",
+            "Automático (Scout em longos)",
             "Forçar Conferência (--split)",
             "Nota Única Consolidada (--unico)",
         ],
         index=0,
+        help="Em modo Automático, ativa o Scout em vídeos longos e trata conferências conforme detetado.",
     )
     mapa_modo = {
-        "Automático (Scout em vídeos longos)": None,
+        "Automático (Scout em longos)": None,
         "Forçar Conferência (--split)": "split",
         "Nota Única Consolidada (--unico)": "unico",
     }
@@ -164,6 +187,7 @@ with st.sidebar:
         value=True,
         help="Verifica em paralelo se os URLs extraídos respondem antes de gravar a nota.",
     )
+
     st.divider()
 
     catalogo_zotero = _obter_catalogo_zotero_app()
@@ -178,17 +202,15 @@ with st.sidebar:
         else:
             texto_zotero = "Zotero: ativo"
 
-    if callable(getattr(st, "caption", None)):
-        st.caption(texto_zotero)
-
-    st.divider()
-    st.caption(f"Modelo principal: `{config.MODELO_GEMINI}`")
-    st.caption(f"Fallback: `{config.FALLBACK_MODEL}`")
-    st.caption(
-        f"Calibre: `{biblioteca_calibre.nome if biblioteca_calibre else 'desativado'}`"
+    nome_calibre_estado = biblioteca_calibre.nome if biblioteca_calibre else "desativado"
+    resumo_estado = (
+        f"**{texto_zotero}**  \n"
+        f"Modelo principal: `{config.MODELO_GEMINI}`  \n"
+        f"Fallback: `{config.FALLBACK_MODEL}`  \n"
+        f"Calibre: `{nome_calibre_estado}`"
     )
-
-
+    if callable(getattr(st, "markdown", None)):
+        st.markdown(resumo_estado)
 # ==============================================================================
 # ÁREA PRINCIPAL: ABAS DE TRABALHO
 # ==============================================================================
@@ -329,19 +351,7 @@ with tab_obras:
         estado_sync_path, fallback_dias=DEFAULT_FALLBACK_DIAS
     )
 
-    col_sync_btn, col_sync_info = st.columns([1, 3])
-    with col_sync_btn:
-        sincronizar_obras_btn = st.button(
-            "🔄 Sincronizar obras",
-            type="primary",
-            width="content",
-        )
-    with col_sync_info:
-        st.caption(
-            f"Última sincronização: `{ultima_sync_desc}` | Estado: `{estado_sync_path.as_posix()}`"
-        )
-
-    with st.expander("Opções de sincronização", expanded=False):
+    with st.expander("Opções de sincronização", expanded=True):
         col_opt1, col_opt2, col_opt3 = st.columns([1, 1, 1])
         with col_opt1:
             dry_run_obras = st.checkbox(
@@ -363,6 +373,18 @@ with tab_obras:
                     step=1,
                 )
             )
+
+    col_sync_btn, col_sync_info = st.columns([1.4, 2.6])
+    with col_sync_btn:
+        sincronizar_obras_btn = st.button(
+            "🔄 Sincronizar obras",
+            type="primary",
+            width="stretch",
+        )
+    with col_sync_info:
+        st.caption(
+            f"Última sincronização: `{ultima_sync_desc}` | Estado: `{estado_sync_path.as_posix()}`"
+        )
 
     if sincronizar_obras_btn:
         catalogo_zotero_atual = _resolver_catalogo_zotero()
@@ -412,7 +434,6 @@ with tab_obras:
                 st.dataframe(itens_detalhe, width="stretch", hide_index=True)
             else:
                 st.caption("Sem alterações ou novas fichas nesta execução.")
-
 
 # ------------------------------------------------------------------------------
 # ABA 3: REVISÃO DE CANONICALIZAÇÃO (revisao.md)

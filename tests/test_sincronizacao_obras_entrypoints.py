@@ -233,7 +233,7 @@ def test_app_streamlit_sincronizar_obras_compacto(monkeypatch, tmp_path: Path):
 
     runpy.run_path(str(Path(__file__).resolve().parent.parent / "app.py"), run_name="__main__")
 
-    assert any(k == "expander" and v[0] == "Opções de sincronização" and v[1] is False for k, v in calls)
+    assert any(k == "expander" and v[0] == "Opções de sincronização" and v[1] is True for k, v in calls)
     assert any(k == "success" and "Reconciliadas: 1/5" in v for k, v in calls)
     assert ("metric", ("Reconciliadas", "1/5")) in calls
     assert ("metric", ("Novas criadas", 1)) in calls
