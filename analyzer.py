@@ -4,15 +4,15 @@ from typing import Dict, Any, List, Optional
 from google import genai
 from google.genai import types
 from models import (
-    AnaliseVideo, SegmentoAnalise, SinteseGlobal, VideoCitado, AgendaScout, SessaoScout, PalestraAnalise  # novo
+    AnaliseVideo, SegmentoAnalise, VideoCitado, AgendaScout, SessaoScout, PalestraAnalise
 )
 import config
-from extrator import formatar_tempo
 from canonicalizer import Canonicalizer
 import re
 from config import FALLBACK_MODEL
 from cache_local import CacheLocalLLM, GestorEstadoPipeline
 import conferencias_scout as _conferencias_scout
+import map_reduce as _map_reduce
 from llm_cliente import (
     QuotaExhaustedError as QuotaExhaustedError,
     calcular_espera as _calcular_espera,  # noqa: F401
@@ -243,85 +243,7 @@ class VideoAnalyzer:
 
     def _fatiar_transcricao(self, blocos: List[Dict[str, Any]], capitulos_originais: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
         """Divide a transcrição em segmentos temporais (~30 minutos) respeitando capítulos se existirem."""
-        duracao_chunk = config.DURACAO_CHUNK_SEGUNDOS
-        if not blocos:
-            return []
-
-        if capitulos_originais and len(capitulos_originais) > 1:
-            segmentos = []
-            chunk_caps = []
-            duracao_acumulada = 0
-
-            for cap in capitulos_originais:
-                st = cap.get("start_time", 0)
-                et = cap.get("end_time", st)
-                dur_cap = et - st
-                chunk_caps.append(cap)
-                duracao_acumulada += dur_cap
-
-                if duracao_acumulada >= duracao_chunk:
-                    inicio_s = chunk_caps[0]["start_time"]
-                    fim_s = chunk_caps[-1]["end_time"]
-                    blocos_fatia = [b for b in blocos if inicio_s <= b['start'] < fim_s]
-                    if blocos_fatia:
-                        texto = "\n".join([f"{formatar_tempo(b['start'])} {b['text']}" for b in blocos_fatia])
-                        titulos_caps = " / ".join([c.get("title", "") for c in chunk_caps if c.get("title")])
-                        segmentos.append({
-                            "ts_inicio": formatar_tempo(inicio_s),
-                            "ts_fim": formatar_tempo(fim_s),
-                            "titulo_sugerido": titulos_caps,
-                            "texto": texto
-                        })
-                    chunk_caps = []
-                    duracao_acumulada = 0
-
-            if chunk_caps:
-                inicio_s = chunk_caps[0]["start_time"]
-                fim_s = chunk_caps[-1].get("end_time") or blocos[-1]['start']
-                blocos_fatia = [b for b in blocos if inicio_s <= b['start']]
-                if blocos_fatia:
-                    texto = "\n".join([f"{formatar_tempo(b['start'])} {b['text']}" for b in blocos_fatia])
-                    titulos_caps = " / ".join([c.get("title", "") for c in chunk_caps if c.get("title")])
-                    segmentos.append({
-                        "ts_inicio": formatar_tempo(inicio_s),
-                        "ts_fim": formatar_tempo(fim_s),
-                        "titulo_sugerido": titulos_caps,
-                        "texto": texto
-                    })
-            if segmentos:
-                return segmentos
-
-        segmentos = []
-        chunk_atual = []
-        tempo_inicio_chunk = blocos[0]['start']
-
-        for b in blocos:
-            chunk_atual.append(b)
-            tempo_decorrido = b['start'] - tempo_inicio_chunk
-
-            if tempo_decorrido >= duracao_chunk:
-                tempo_fim_chunk = b['start'] + b.get('duration', 0)
-                texto_formatado = "\n".join([f"{formatar_tempo(x['start'])} {x['text']}" for x in chunk_atual])
-                segmentos.append({
-                    "ts_inicio": formatar_tempo(tempo_inicio_chunk),
-                    "ts_fim": formatar_tempo(tempo_fim_chunk),
-                    "titulo_sugerido": None,
-                    "texto": texto_formatado
-                })
-                chunk_atual = []
-                tempo_inicio_chunk = tempo_fim_chunk
-
-        if chunk_atual:
-            tempo_fim_chunk = chunk_atual[-1]['start'] + chunk_atual[-1].get('duration', 0)
-            texto_formatado = "\n".join([f"{formatar_tempo(x['start'])} {x['text']}" for x in chunk_atual])
-            segmentos.append({
-                "ts_inicio": formatar_tempo(tempo_inicio_chunk),
-                "ts_fim": formatar_tempo(tempo_fim_chunk),
-                "titulo_sugerido": None,
-                "texto": texto_formatado
-            })
-
-        return segmentos
+        return _map_reduce.fatiar_transcricao(blocos, capitulos_originais)
 
     def _analisar_segmento(
         self,
@@ -332,301 +254,33 @@ class VideoAnalyzer:
         forcar: bool = False,
     ) -> SegmentoAnalise:
         """Executa a extração estruturada de um segmento específico (texto ou áudio) de vídeo longo."""
-        ts_inicio = segmento["ts_inicio"]
-        ts_fim = segmento["ts_fim"]
-        texto_segmento = segmento.get("texto")
-        caminho_audio_chunk = segmento.get("caminho_audio_chunk")
-        dica_titulo = f"\n- Tema/Capítulo sugerido nos metadados: {segmento['titulo_sugerido']}" if segmento.get('titulo_sugerido') else ""
-
-        assinatura_fonte = (
-            f"txt:{self.cache.hash_texto(texto_segmento)}"
-            if texto_segmento
-            else f"aud:{self.cache.hash_ficheiro(caminho_audio_chunk)}"
+        return _map_reduce.analisar_segmento(
+            self,
+            dados_video,
+            segmento,
+            idx,
+            total,
+            INSTRUCOES_EXTRACAO_COMUNS,
+            forcar=forcar,
         )
-        assinatura = self.cache.hash_texto(
-            f"{ts_inicio}|{ts_fim}|{dica_titulo}|{assinatura_fonte}|{INSTRUCOES_EXTRACAO_COMUNS}"
-        )
-        chave = self.cache.gerar_chave(
-            etapa="segmento",
-            identificador=f"{self._id_video_cache(dados_video)}|bloco_{idx}_de_{total}",
-            modelo=self.model_name,
-            assinatura_conteudo=assinatura,
-        )
-
-        cached = self.cache.obter(chave, SegmentoAnalise, ignorar_leitura=forcar)
-        if cached is not None:
-            print(f"    ⚡ Cache hit no bloco {idx}/{total} ({ts_inicio} a {ts_fim})", flush=True)
-            return cached
-
-        fonte_bloco = (
-            f"TRANSCRIÇÃO DESTE BLOCO ({ts_inicio} a {ts_fim}):\n{texto_segmento}"
-            if texto_segmento
-            else f"FONTE: Ouve atentamente o ficheiro de áudio anexado correspondente ao intervalo {ts_inicio} a {ts_fim}."
-        )
-
-        prompt = f"""
-És um assistente especializado em Gestão de Conhecimento Pessoal (PKM) e síntese técnica para o Obsidian.
-Estás a analisar o BLOCO {idx}/{total} de um evento técnico longo ou conferência no YouTube.
-
-CONTEXTO GLOBAL DO VÍDEO:
-- Título do Vídeo: {dados_video.get('titulo')}
-- Canal: {dados_video.get('canal')}
-- Intervalo deste Bloco: {ts_inicio} a {ts_fim}{dica_titulo}
-
-{fonte_bloco}
-
-{INSTRUCOES_EXTRACAO_COMUNS}
-"""
-        config_obj = types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=SegmentoAnalise,
-            temperature=0.2,
-        )
-
-        arquivo_google = None
-        conteudos = [prompt]
-
-        try:
-            if caminho_audio_chunk and os.path.exists(caminho_audio_chunk):
-                arquivo_google = self.client.files.upload(file=caminho_audio_chunk)
-                conteudos.append(arquivo_google)
-
-            resp = self._chamar_com_fallback(self.model_name, conteudos, config_obj)
-
-            if not resp or not resp.parsed:
-                raise ValueError(f"Falha ao analisar o bloco {idx}/{total}.")
-
-            resultado: SegmentoAnalise = resp.parsed
-            self.cache.guardar(
-                chave,
-                resultado,
-                meta={"etapa": "segmento", "bloco": idx, "total": total, "modelo": self.model_name},
-            )
-            return resultado
-        finally:
-            if arquivo_google:
-                try:
-                    self.client.files.delete(name=arquivo_google.name)
-                except Exception:
-                    pass
 
     def _consolidar_segmentos(self, dados_video: Dict[str, Any], segmentos_analisados: List[SegmentoAnalise], forcar: bool = False) -> AnaliseVideo:
         """Funde as entidades recolhidas em todos os blocos e gera o resumo executivo global (Reduce)."""
-        todas_pessoas = []
-        todas_obras = []
-        todas_orgs = []
-        todos_artefactos = []
-        todos_temas = []
-        todas_metricas = []
-        todas_tensoes = []
-        todas_agendas = []
-        todos_recursos = []
-        capitulos = []
-        todos_videos_citados = []
-
-        resumo_blocos_texto_lista = []
-        takeaways_fallback = []
-
-        for seg in segmentos_analisados:
-            todas_pessoas.extend(seg.pessoas)
-            todas_obras.extend(seg.obras)
-            todas_orgs.extend(seg.organizacoes)
-            todos_artefactos.extend(seg.artefactos)
-            todos_temas.extend(seg.temas)
-            todas_metricas.extend(seg.metricas_e_numeros)
-            todas_tensoes.extend(seg.tensoes_e_riscos)
-            todas_agendas.extend(seg.agenda_e_previsoes)
-            todos_recursos.extend(seg.recursos_e_links)
-            todos_videos_citados.extend(getattr(seg, "videos_citados", []) or [])
-
-            oradores_str = f" _(Oradores: {', '.join(seg.oradores_ou_apresentadores)})_" if seg.oradores_ou_apresentadores else ""
-            takeaways_str = "\n    * " + "\n    * ".join(seg.takeaways_bloco) if seg.takeaways_bloco else ""
-            bloco_cap = f"**{seg.timestamp_inicio} - {seg.timestamp_fim}: {seg.titulo_segmento}**{oradores_str}\n  - {seg.resumo_bloco}{takeaways_str}"
-            capitulos.append(bloco_cap)
-
-            resumo_blocos_texto_lista.append(
-                f"- Bloco [{seg.timestamp_inicio} - {seg.timestamp_fim}] {seg.titulo_segmento}{oradores_str}:\n  {seg.resumo_bloco}"
-            )
-            takeaways_fallback.extend(seg.takeaways_bloco[:2])
-
-        resumo_blocos_texto = "\n\n".join(resumo_blocos_texto_lista)
-
-        prompt_sintese = f"""
-És um assistente especializado em Gestão de Conhecimento Pessoal (PKM) e síntese técnica para o Obsidian.
-Analisaste detalhadamente os {len(segmentos_analisados)} blocos de um evento/vídeo técnico longo do YouTube.
-Agora, gera o Resumo Executivo Global coeso e os Principais Takeaways transversais de todo o evento.
-
-METADADOS DO VÍDEO:
-- Título do Vídeo: {dados_video.get('titulo')}
-- Canal: {dados_video.get('canal')}
-- Duração: {dados_video.get('duracao_segundos')} segundos
-
-SÍNTESE DE CADA BLOCO DO EVENTO:
-{resumo_blocos_texto}
-
-INSTRUÇÕES:
-1. Resumo Executivo: Redige uma síntese coesa, densa e clara de todo o evento em 2 a 4 parágrafos em português formal (PT-PT).
-2. Takeaways Principais: Lista com os 5 a 10 ensinamentos práticos e estratégicos mais valiosos de todo o evento em português.
-3. Título Sugerido: Mantém o título na língua original em que o vídeo é falado (em português se o vídeo for em português; em inglês se for em inglês), sem traduções desnecessárias e limpo de clickbait.
-
-Responde estritamente de acordo com o esquema JSON fornecido.
-"""
-        assinatura_sintese = self.cache.hash_texto(
-            f"{dados_video.get('titulo')}|{dados_video.get('canal')}|{resumo_blocos_texto}"
-        )
-        chave_sintese = self.cache.gerar_chave(
-            etapa="sintese_global",
-            identificador=self._id_video_cache(dados_video),
-            modelo=self.model_name,
-            assinatura_conteudo=assinatura_sintese,
+        return _map_reduce.consolidar_segmentos(
+            self,
+            dados_video,
+            segmentos_analisados,
+            forcar=forcar,
+            criar_canonicalizer_fn=_criar_canonicalizer,
+            desduplicar_strings_fn=desduplicar_strings,
+            desduplicar_videos_citados_fn=_desduplicar_videos_citados,
         )
 
-        sintese = self.cache.obter(chave_sintese, SinteseGlobal, ignorar_leitura=forcar)
-        if sintese is not None:
-            print("    ⚡ Cache hit na síntese global do vídeo longo.", flush=True)
-            titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo")
-            resumo_executivo = sintese.resumo_executivo
-            takeaways_principais = sintese.takeaways_principais
-        else:
-            config_obj = types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=SinteseGlobal,
-                temperature=0.2,
-            )
-
-            try:
-                resp_sintese = self._chamar_com_fallback(self.model_name, [prompt_sintese], config_obj)
-                if not resp_sintese or not resp_sintese.parsed:
-                    raise ValueError("O Gemini devolveu uma resposta nula ou inválida na síntese global do vídeo longo.")
-                sintese = resp_sintese.parsed
-                self.cache.guardar(
-                    chave_sintese,
-                    sintese,
-                    meta={"etapa": "sintese_global", "modelo": self.model_name},
-                )
-                titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo")
-                resumo_executivo = sintese.resumo_executivo
-                takeaways_principais = sintese.takeaways_principais
- 
-            except Exception as e_sintese:
-                print(f"    ⚠️ Síntese global falhou ({e_sintese}). A gerar consolidação local a partir dos blocos...", flush=True)
-                titulo_sugerido = dados_video.get("titulo") or "Vídeo sem título"
-                resumo_executivo = "\n\n".join(seg.resumo_bloco for seg in segmentos_analisados if seg.resumo_bloco)
-                takeaways_principais = desduplicar_strings(takeaways_fallback)[:10]
-
-                sintese_fallback = SinteseGlobal(
-                    titulo_sugerido=titulo_sugerido,
-                    resumo_executivo=resumo_executivo,
-                    takeaways_principais=takeaways_principais,
-                )
-                self.cache.guardar(
-                    chave_sintese,
-                    sintese_fallback,
-                    meta={
-                        "etapa": "sintese_global",
-                        "modelo": "fallback_local",
-                        "degradado": True,
-                    },
-                )
-                try:
-                    estado_atual = self.estado_pipeline.carregar(dados_video)
-                    self.estado_pipeline.guardar(dados_video, estado_atual, degradado=True)
-                except Exception:
-                    pass
-
-        canon = _criar_canonicalizer(self.vault_path)
-
-        pessoas_canon = canon.canonicalizar_pessoas(todas_pessoas)
-        artefactos_canon = canon.canonicalizar_artefactos(todos_artefactos)
-        obras_canon = canon.canonicalizar_obras(todas_obras)
-        organizacoes_canon = canon.canonicalizar_strings("organizacao", todas_orgs)
-        temas_canon = canon.canonicalizar_strings("tema", todos_temas)
-
-        canon.gravar()
-
-        return AnaliseVideo(
-            titulo_sugerido=titulo_sugerido,
-            resumo_executivo=resumo_executivo,
-            takeaways_principais=takeaways_principais,
-            metricas_e_numeros=desduplicar_strings(todas_metricas),
-            tensoes_e_riscos=desduplicar_strings(todas_tensoes),
-            agenda_e_previsoes=desduplicar_strings(todas_agendas),
-            recursos_e_links=desduplicar_strings(todos_recursos),
-            videos_citados=_desduplicar_videos_citados(todos_videos_citados),
-            capitulos=capitulos,
-            temas=temas_canon,
-            pessoas=pessoas_canon,
-            obras=obras_canon,
-            organizacoes=organizacoes_canon,
-            artefactos=artefactos_canon,
-        )
     def analisar_video_longo(self, dados_video: Dict[str, Any], forcar: bool = False) -> AnaliseVideo:
         """Processa um vídeo longo dividindo-o em blocos (texto ou áudio) e consolidando no final."""
-        blocos = dados_video.get("transcricao_blocos") or []
-        capitulos_originais = dados_video.get("capitulos_originais") or []
-        caminho_audio = dados_video.get("caminho_audio")
-
-        segmentos = []
-        usar_audio = False
-
-        if blocos:
-            segmentos = self._fatiar_transcricao(blocos, capitulos_originais)
-        elif caminho_audio and os.path.exists(caminho_audio):
-            from extrator import YouTubeExtractor
-            print("    ✂️ A fatiar áudio longo com ffmpeg para processamento Map-Reduce...")
-            segmentos = YouTubeExtractor().fatiar_audio(caminho_audio)
-            usar_audio = True
-
-        if not segmentos:
-            raise ValueError("Não há transcrição nem áudio válido para fatiar o vídeo longo.")
-
-        duracao_min = (dados_video.get('duracao_segundos') or 0) // 60
-        modo_str = "áudio" if usar_audio else "texto"
-        print(f"    🧩 Vídeo longo ({duracao_min} min). A ativar pipeline Map-Reduce ({modo_str}) em {len(segmentos)} blocos...")
-
-        segmentos_analisados = []
-        try:
-            for i, seg in enumerate(segmentos, 1):
-                print(f"       -> [{i:02d}/{len(segmentos):02d}] A analisar bloco: {seg['ts_inicio']} a {seg['ts_fim']}...")
-                analise_bloco = self._analisar_segmento(dados_video, seg, i, len(segmentos), forcar=forcar)
-                segmentos_analisados.append(analise_bloco)
-                try:
-                    estado_atual = self.estado_pipeline.carregar(dados_video)
-                    self.estado_pipeline.guardar(
-                        dados_video,
-                        estado_atual,
-                        passo_concluido=f"bloco_{i}_de_{len(segmentos)}",
-                        proximo_passo="consolidar" if i == len(segmentos) else f"bloco_{i+1}_de_{len(segmentos)}",
-                    )
-                except Exception:
-                    pass
-                time.sleep(1)
-        except Exception as e_bloco:
-            if isinstance(e_bloco, QuotaExhaustedError):
-                e_bloco.contexto = "segmento"
-                e_bloco.indice = len(segmentos_analisados) + 1
-                e_bloco.total = len(segmentos)
-            try:
-                estado_atual = self.estado_pipeline.carregar(dados_video)
-                self.estado_pipeline.guardar(
-                    dados_video,
-                    estado_atual,
-                    erro=f"Falha no bloco {len(segmentos_analisados) + 1}/{len(segmentos)}: {str(e_bloco)}",
-                )
-            except Exception:
-                pass
-            raise
-        finally:
-            for seg in segmentos:
-                chunk_path = seg.get("caminho_audio_chunk")
-                if chunk_path and os.path.exists(chunk_path):
-                    try:
-                        os.remove(chunk_path)
-                    except Exception:
-                        pass
-
-        print("    🔄 A consolidar entidades e a sintetizar o resumo executivo global...")
-        return self._consolidar_segmentos(dados_video, segmentos_analisados, forcar=forcar)
+        return _map_reduce.analisar_video_longo(
+            self, dados_video, forcar=forcar, sleep_fn=time.sleep
+        )
 
     def analisar_passo_unico(self, dados_video: Dict[str, Any], forcar: bool = False) -> AnaliseVideo:
         """Envia transcrição curta ou áudio + metadados ao Gemini numa única passagem."""
