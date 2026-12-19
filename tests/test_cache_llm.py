@@ -289,6 +289,9 @@ def test_retoma_pipeline_real_apos_falha_na_consolidacao(
             {"ts_inicio": "[00:10:00]", "ts_fim": "[00:20:00]", "texto": "Bloco 2", "titulo_sugerido": None},
         ]
 
+    class FakeWriter:
+        def salvar_video(self, dados, analise, data_leitura, **kwargs):
+            return tmp_path / "nota_criada.md"
     va = analyzer_mod.VideoAnalyzer(vault_path=tmp_path, cache=cache_isolado)
 
     # Monkeypatch do extrator e fatiamento
@@ -329,9 +332,7 @@ def test_retoma_pipeline_real_apos_falha_na_consolidacao(
 
     monkeypatch.setattr(va, "_consolidar_segmentos", interceptar_consolidar)
 
-    class FakeWriter:
-        def salvar_video(self, dados, analise, data_leitura):
-            return tmp_path / "nota_criada.md"
+    
 
     fake_writer = FakeWriter()
 

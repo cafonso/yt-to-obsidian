@@ -7,7 +7,6 @@ from models import (
     AnaliseVideo, SegmentoAnalise, SinteseGlobal, VideoCitado, AgendaScout, SessaoScout, PalestraAnalise  # novo
 )
 import config
-from utils import registar_chamada_groq 
 from extrator import formatar_tempo
 from canonicalizer import Canonicalizer
 import random
@@ -72,7 +71,7 @@ def _eh_erro_transitorio(exc: Exception, quota_diaria: bool = False) -> bool:
 INSTRUCOES_EXTRACAO_COMUNS = """
 INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
 0. REGRA ESTRITA DE IDIOMAS E TÍTULOS (MUITO IMPORTANTE):
-   - TÍTULOS DE VÍDEOS: Mantém SEMPRE o título na sua língua original (geralmente em inglês). NUNCA traduzas o título do vídeo para português! Apenas remove emojis excessivos ou CAPS LOCK de clickbait.
+   - TÍTULOS DE VÍDEOS: Mantém SEMPRE o título na língua original em que o vídeo é falado (se o vídeo for em português/PT-BR, mantém o título em português; se for em inglês, mantém-no em inglês). NUNCA traduzas um título em português para inglês nem um título em inglês para português! Se os metadados do YouTube vierem auto-traduzidos para inglês num vídeo falado em português, usa o título natural em português de acordo com o conteúdo. Apenas remove emojis excessivos ou CAPS LOCK de clickbait.
    - TÍTULOS DE OBRAS (Livros, Artigos, Papers): Mantém SEMPRE o título original oficial na língua de publicação. NUNCA traduzas títulos de livros ou papers!
    - NOMES DE ARTEFACTOS: Mantém SEMPRE o nome oficial (ex: 'GPT-4o', 'Claude 3.5 Sonnet', 'H100 SXM5', 'LoRA'). NUNCA traduzas nem abras nomes de modelos/ferramentas.
    - TEMAS: Usa a terminologia técnica padrão original (geralmente em inglês). Se quiseres incluir a tradução portuguesa, coloca-a OBRIGATORIAMENTE entre parênteses. NUNCA uses termos isolados em português do Brasil.
@@ -709,7 +708,7 @@ SÍNTESE DE CADA BLOCO DO EVENTO:
 INSTRUÇÕES:
 1. Resumo Executivo: Redige uma síntese coesa, densa e clara de todo o evento em 2 a 4 parágrafos em português formal (PT-PT).
 2. Takeaways Principais: Lista com os 5 a 10 ensinamentos práticos e estratégicos mais valiosos de todo o evento em português.
-3. Título Sugerido: Mantém o título original oficial sem traduções e limpo de clickbait.
+3. Título Sugerido: Mantém o título na língua original em que o vídeo é falado (em português se o vídeo for em português; em inglês se for em inglês), sem traduções desnecessárias e limpo de clickbait.
 
 Responde estritamente de acordo com o esquema JSON fornecido.
 """
