@@ -73,7 +73,7 @@ OBSIDIAN_VAULT_PATH=D:\Obsidian Files
 
 Sem `OBSIDIAN_VAULT_PATH`, é usado o fallback genérico `"Obsidian Vault"` (pasta relativa ao cwd). Se essa pasta não existir, o programa termina com:
 ```
-ERRO: nenhum cofre válido. Indicado: None; default: 'Obsidian Vault'.
+ERRO: nenhum cofre válido. Indicado: None; por omissão: 'Obsidian Vault'.
 ```
 
 ### Ficheiro `.env` completo (todas as opções)
@@ -91,16 +91,16 @@ OBSIDIAN_VAULT_PATH=D:\Obsidian Files
 CALIBRE_LIBRARY_PATH=D:\Biblioteca de Calibre
 # Nome da biblioteca no Calibre (para gerar links calibre://). Opcional.
 CALIBRE_LIBRARY_URL_NAME=
-# Pasta de cache do catálogo. Default: .cache
+# Pasta de cache do catálogo. Por omissão: .cache
 # CALIBRE_CACHE_DIR=.cache
 
 # --- Zotero (opcional; desativado se ausente) ---
 # Sem ZOTERO_DATA_DIR, o Zotero fica desativado.
 ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
-# Default: 1. Aceita: 0/1/false/true/nao/não
+# Por omissão: 1. Aceita: 0/1/false/true/nao/não
 # ZOTERO_ATIVADO=1
 
-# --- Modelos Gemini (opcional; têm defaults) ---
+# --- Modelos Gemini (opcional; têm valores por omissão) ---
 # GEMINI_MODEL=gemini-3.6-flash
 # FALLBACK_MODEL=gemini-3.5-flash-lite
 # MODELO_SCOUT=gemini-2.5-flash-lite
@@ -311,7 +311,7 @@ Nas execuções seguintes, basta correr o mesmo comando:
   ```
 
 Resumo das flags de coleção:
-- `--tipo-colecao {playlist,disciplina,serie}` (default: `playlist`)
+- `--tipo-colecao {playlist,disciplina,serie}` (por omissão: `playlist`)
 - `--nome-colecao`, `--codigo-pasta`, `--prefixo-item`, `--tags-extra`
 - `--bonus-ultimos N`, `--rotulo-bonus`, `--saltar-bonus`
 - `--processar-videos`, `--max-videos N`, `--no-playlist`
@@ -332,7 +332,7 @@ uv run python main.py --sincronizar-obras
 
 Opções úteis:
 - `--sem-novas`: apenas atualiza/reconcilia fichas que já existem em `Livros/`.
-- `--fallback-dias N`: janela de dias a considerar na primeira execução (default: `7`).
+- `--fallback-dias N`: janela de dias a considerar na primeira execução (por omissão: `7`).
 - `--calibre <nome_ou_caminho>`: seleciona uma biblioteca Calibre específica.
 - `--atualizar-pessoas-calibre`: percorre `Pessoas/` e atualiza a secção `### 📚 No Calibre`.
 
@@ -340,7 +340,7 @@ Opções úteis:
 
 ### 7. Cadeia reticular de vídeos citados e fios de meada (mesmo canal)
 
-Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*), cada nota pode incluir automaticamente a secção **`## 🕸️ Cadeia de Vídeos Citados`** em árvore (`A -> A1, A2`, `B -> B1`) até à profundidade indicada (default: `2`, configurável via `PROFUNDIDADE_CITACOES_PADRAO` ou `--profundidade-citacoes N`).
+Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*), cada nota pode incluir automaticamente a secção **`## 🕸️ Cadeia de Vídeos Citados`** em árvore (`A -> A1, A2`, `B -> B1`) até à profundidade indicada (por omissão: `2`, configurável via `PROFUNDIDADE_CITACOES_PADRAO` ou `--profundidade-citacoes N`).
 
 - **Atualizar a cadeia reticular em notas já existentes no cofre** (sem gastar quota LLM):
   ```bash

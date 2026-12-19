@@ -200,7 +200,7 @@ with st.sidebar:
             value=config.PROFUNDIDADE_CITACOES_PADRAO,
             step=1,
             key="profundidade_citacoes_input",
-            help="Níveis exibidos na secção 'Cadeia de Vídeos Citados' (default: 2).",
+            help="Níveis exibidos na secção 'Cadeia de Vídeos Citados' (por omissão: 2).",
         )
     )
     if st.button(

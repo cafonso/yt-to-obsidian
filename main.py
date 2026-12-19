@@ -64,14 +64,14 @@ def _resolver_cofre(valor_indicado: Optional[str]) -> Path:
             if valor_indicado and c != Path(valor_indicado):
                 print(
                     f"⚠️ Cofre indicado inválido ({valor_indicado!r}); "
-                    f"a usar o default: {c}",
+                    f"a usar o valor por omissão: {c}",
                     file=sys.stderr,
                 )
             return c
 
     raise SystemExit(
         f"ERRO: nenhum cofre válido. Indicado: {valor_indicado!r}; "
-        f"default: {config.DEFAULT_VAULT_PATH!r}."
+        f"por omissão: {config.DEFAULT_VAULT_PATH!r}."
     )
 
 def _imprimir_quota_esgotada(exc: Exception, stats=None) -> None:
@@ -437,7 +437,7 @@ def menu_interativo(
                 continue
 
             tipo_raw = (
-                input("Tipo de coleção [playlist/disciplina/serie] (default: playlist): ")
+                input("Tipo de coleção [playlist/disciplina/serie] (por omissão: playlist): ")
                 .strip()
                 .lower()
             )
@@ -446,11 +446,11 @@ def menu_interativo(
             codigo_col = input("Código da pasta (Enter para omitir, ex.: SO2026): ").strip() or None
             prefixo_col = input("Prefixo dos itens (Enter para omitir, ex.: Lição): ").strip() or None
 
-            bonus_raw = input("Últimos N itens como bónus (default: 0): ").strip()
+            bonus_raw = input("Últimos N itens como bónus (por omissão: 0): ").strip()
             bonus_col = int(bonus_raw) if bonus_raw.isdigit() else 0
             rotulo_col = "Bónus"
             if bonus_col > 0:
-                rotulo_col = input("Rótulo dos bónus (default: Bónus): ").strip() or "Bónus"
+                rotulo_col = input("Rótulo dos bónus (por omissão: Bónus): ").strip() or "Bónus"
 
             tags_raw = input("Tags extra separadas por espaços/vírgulas (Enter para omitir): ").strip()
             tags_col = [t.strip() for t in tags_raw.replace(",", " ").split() if t.strip()] or None
@@ -490,7 +490,7 @@ def menu_interativo(
                 print(f"❌ Erro ao processar a coleção: {exc}")
         elif opcao == "12":
             prof_raw = input(
-                f"\nProfundidade máxima da cadeia de citações (default: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
+                f"\nProfundidade máxima da cadeia de citações (por omissão: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
             ).strip()
             prof = (
                 int(prof_raw)
@@ -513,7 +513,7 @@ def menu_interativo(
                 print("⚠️ URL de vídeo YouTube inválido.")
                 continue
             prof_raw = input(
-                f"Profundidade máxima (default: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
+                f"Profundidade máxima (por omissão: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
             ).strip()
             prof_fio = (
                 int(prof_raw)
@@ -590,7 +590,7 @@ def main() -> None:
         "--fallback-dias",
         type=int,
         default=DEFAULT_FALLBACK_DIAS,
-        help="Dias de recuo para novidades na primeira sincronização (default: 7)",
+        help="Dias de recuo para novidades na primeira sincronização (por omissão: 7)",
     )
     parser.add_argument(
         "--estado",
@@ -613,7 +613,7 @@ def main() -> None:
         "--validar-links",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Validar links externos ativos antes de gravar a nota (default: sim)",
+        help="Validar links externos ativos antes de gravar a nota (por omissão: sim)",
     )
     parser.add_argument(
         "--no-playlist",
@@ -625,7 +625,7 @@ def main() -> None:
         "--tipo-colecao",
         choices=["playlist", "disciplina", "serie"],
         default="playlist",
-        help="Tipo da coleção no MOC (default: playlist)",
+        help="Tipo da coleção no MOC (por omissão: playlist)",
     )
     parser.add_argument(
         "--nome-colecao",
@@ -681,7 +681,7 @@ def main() -> None:
         default=None,
         help=(
             "Profundidade máxima da secção reticular 'Cadeia de Vídeos Citados' "
-            f"(default: {config.PROFUNDIDADE_CITACOES_PADRAO})"
+            f"(por omissão: {config.PROFUNDIDADE_CITACOES_PADRAO})"
         ),
     )
     parser.add_argument(
