@@ -624,88 +624,68 @@ class ObsidianVaultWriter:
             f"{descricao}\n"
         )
 
-    def atualizar_nota_diaria(
+    def _encontrar_padrao_bloco_moc(
+        self,
+        texto: str,
+        video_wikilink: str,
+        video_id: Optional[str] = None,
+    ) -> Optional[re.Pattern[str]]:
+        if video_id:
+            padrao_legado = re.compile(
+                rf"<!--\s*yt-colecao-resumo:inicio\s+id={re.escape(video_id)}\s*-->[\s\S]*?"
+                rf"<!--\s*yt-colecao-resumo:fim\s+id={re.escape(video_id)}\s*-->",
+                re.MULTILINE,
+            )
+            if padrao_legado.search(texto):
+                return padrao_legado
+
+            padrao_por_id = re.compile(
+                rf"(?m)^===========================\s*\r?\n"
+                rf"# [^\r\n]+\r?\n"
+                rf"=== METADADOS DO VÍDEO ===[\s\S]*?"
+                rf"Link:\s*[^\r\n]*{re.escape(video_id)}[^\r\n]*[\s\S]*?"
+                rf"(?=\r?\n===========================\s*$|\r?\n---\s*\r?\n+##\s+|\Z)"
+            )
+            if padrao_por_id.search(texto):
+                return padrao_por_id
+
+        padrao_por_link = re.compile(
+            rf"(?m)^===========================\s*\r?\n"
+            rf"# {re.escape(video_wikilink)}\s*\r?\n"
+            rf"=== METADADOS DO VÍDEO ===[\s\S]*?"
+            rf"(?=\r?\n===========================\s*$|\r?\n---\s*\r?\n+##\s+|\Z)"
+        )
+        if padrao_por_link.search(texto):
+            return padrao_por_link
+        return None
+
+    def atualizar_resumo_no_moc(
         self,
         dados_video: Dict[str, Any],
         video_wikilink: str,
-        analise: AnaliseVideo,
-        data_leitura: str = None,
-        caminho_destino: Optional[Path] = None,
-        marcador_id: Optional[str] = None,
-    ):
-        """Regista o bloco do vídeo no diário (YYYY-MM-DD.md) ou num ficheiro destino (ex.: MOC)."""
+        caminho_moc: Path,
+        data_leitura: Optional[str] = None,
+        video_id: Optional[str] = None,
+    ) -> None:
+        """Faz upsert do bloco de metadados do vídeo na secção 'Resumos dos Vídeos' do MOC."""
         if not data_leitura:
             data_leitura = datetime.date.today().isoformat()
 
-        es_moc = caminho_destino is not None
-        caminho_alvo = Path(caminho_destino) if es_moc else (self.vault_path / f"{data_leitura}.md")
-        logger.info(
-            "DIAG diario_ou_moc | es_moc=%s | marcador_id=%s | caminho_alvo=%s | existe=%s",
-            es_moc,
-            marcador_id,
-            caminho_alvo,
-            caminho_alvo.exists(),
-        )
+        caminho_alvo = Path(caminho_moc)
         bloco_novo = self.formatar_entrada_diario(dados_video, video_wikilink, data_leitura).strip()
-
-        def _encontrar_padrao_bloco_moc(texto: str) -> Optional[re.Pattern[str]]:
-            if marcador_id:
-                padrao_legado = re.compile(
-                    rf"<!--\s*yt-colecao-resumo:inicio\s+id={re.escape(marcador_id)}\s*-->[\s\S]*?"
-                    rf"<!--\s*yt-colecao-resumo:fim\s+id={re.escape(marcador_id)}\s*-->",
-                    re.MULTILINE,
-                )
-                if padrao_legado.search(texto):
-                    return padrao_legado
-
-                padrao_por_id = re.compile(
-                    rf"(?m)^===========================\s*\r?\n"
-                    rf"# [^\r\n]+\r?\n"
-                    rf"=== METADADOS DO VÍDEO ===[\s\S]*?"
-                    rf"Link:\s*[^\r\n]*{re.escape(marcador_id)}[^\r\n]*[\s\S]*?"
-                    rf"(?=\r?\n===========================\s*$|\r?\n---\s*\r?\n+##\s+|\Z)"
-                )
-                if padrao_por_id.search(texto):
-                    return padrao_por_id
-
-            padrao_por_link = re.compile(
-                rf"(?m)^===========================\s*\r?\n"
-                rf"# {re.escape(video_wikilink)}\s*\r?\n"
-                rf"=== METADADOS DO VÍDEO ===[\s\S]*?"
-                rf"(?=\r?\n===========================\s*$|\r?\n---\s*\r?\n+##\s+|\Z)"
-            )
-            if padrao_por_link.search(texto):
-                return padrao_por_link
-            return None
 
         if caminho_alvo.exists():
             conteudo = caminho_alvo.read_text(encoding="utf-8")
-
-            padrao_bloco = _encontrar_padrao_bloco_moc(conteudo) if es_moc else None
+            padrao_bloco = self._encontrar_padrao_bloco_moc(conteudo, video_wikilink, video_id)
             if padrao_bloco is not None:
                 novo_conteudo = padrao_bloco.sub(lambda _m: bloco_novo, conteudo, count=1)
                 self._escrever_atomico(caminho_alvo, novo_conteudo)
                 logger.info(
-                    f"    ✓ {caminho_alvo.name} atualizado (upsert resumo {marcador_id or video_wikilink}).\n"
+                    f"    ✓ {caminho_alvo.name} atualizado (upsert resumo {video_id or video_wikilink}).\n"
                 )
                 return
 
-            if not es_moc and video_wikilink in conteudo:
-                logger.info(
-                    f"    ⏭️ Diário {data_leitura}.md já contém {video_wikilink}; a manter entrada existente.\n"
-                )
-                return
-
-            if not es_moc:
-                novo_conteudo = self._inserir_antes_resenha(conteudo, bloco_novo)
-                if novo_conteudo is not None:
-                    self._escrever_atomico(caminho_alvo, novo_conteudo)
-                    logger.info(
-                        f"    ✓ Diário {data_leitura}.md atualizado com o bloco de metadados antes da resenha.\n"
-                    )
-                    return
-
-            if es_moc and "## 🗂️ Resumos dos Vídeos" not in conteudo:
+            if "## 🗂️ Resumos dos Vídeos" not in conteudo:
                 novo_conteudo = (
                     conteudo.rstrip()
                     + f"\n\n---\n\n## 🗂️ Resumos dos Vídeos\n\n{bloco_novo}\n"
@@ -716,12 +696,62 @@ class ObsidianVaultWriter:
             self._escrever_atomico(caminho_alvo, novo_conteudo)
             logger.info(f"    ✓ {caminho_alvo.name} atualizado com o novo bloco de metadados.\n")
         else:
-            if es_moc:
-                corpo = f"## 🗂️ Resumos dos Vídeos\n\n{bloco_novo}\n"
-            else:
-                corpo = bloco_novo + "\n"
+            corpo = f"## 🗂️ Resumos dos Vídeos\n\n{bloco_novo}\n"
             self._escrever_atomico(caminho_alvo, corpo)
             logger.info(f"    ✓ {caminho_alvo.name} criado com o bloco de metadados.\n")
+
+    def atualizar_nota_diaria(
+        self,
+        dados_video: Dict[str, Any],
+        video_wikilink: str,
+        analise: AnaliseVideo,
+        data_leitura: str = None,
+        caminho_destino: Optional[Path] = None,
+        marcador_id: Optional[str] = None,
+    ):
+        """Regista o bloco do vídeo no diário (YYYY-MM-DD.md).
+
+        Se `caminho_destino` for indicado, delega para `atualizar_resumo_no_moc`.
+        """
+        if caminho_destino is not None:
+            self.atualizar_resumo_no_moc(
+                dados_video,
+                video_wikilink,
+                caminho_moc=caminho_destino,
+                data_leitura=data_leitura,
+                video_id=marcador_id,
+            )
+            return
+
+        if not data_leitura:
+            data_leitura = datetime.date.today().isoformat()
+
+        caminho_diario = self.vault_path / f"{data_leitura}.md"
+        bloco_novo = self.formatar_entrada_diario(dados_video, video_wikilink, data_leitura).strip()
+
+        if caminho_diario.exists():
+            conteudo = caminho_diario.read_text(encoding="utf-8")
+
+            if video_wikilink in conteudo:
+                logger.info(
+                    f"    ⏭️ Diário {data_leitura}.md já contém {video_wikilink}; a manter entrada existente.\n"
+                )
+                return
+
+            novo_conteudo = self._inserir_antes_resenha(conteudo, bloco_novo)
+            if novo_conteudo is not None:
+                self._escrever_atomico(caminho_diario, novo_conteudo)
+                logger.info(
+                    f"    ✓ Diário {data_leitura}.md atualizado com o bloco de metadados antes da resenha.\n"
+                )
+                return
+
+            novo_conteudo = conteudo.rstrip() + f"\n\n{bloco_novo}\n"
+            self._escrever_atomico(caminho_diario, novo_conteudo)
+            logger.info(f"    ✓ Diário {data_leitura}.md atualizado com o novo bloco de metadados.\n")
+        else:
+            self._escrever_atomico(caminho_diario, bloco_novo + "\n")
+            logger.info(f"    ✓ Diário {data_leitura}.md criado com o bloco de metadados.\n")
     # ------------------------------------------------------------------
     # Delegação: Entidades
     # ------------------------------------------------------------------

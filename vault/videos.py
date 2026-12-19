@@ -315,23 +315,15 @@ class VideosWriter:
                 nota = nota.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(seccoes_manuais) + "\n"
 
         self.core._escrever_atomico(caminho_video, nota)
-        
-        logger.info(
-            "DIAG salvar_video | vid_id=%s | registar_diario=%s | caminho_destino_resumo=%s | data_leitura=%s",
-            vid_id,
-            registar_diario,
-            caminho_destino_resumo,
-            data_leitura_final,
-        )
+
         if caminho_destino_resumo is not None:
             # Reaproveita o mesmo bloco de metadados do diário, mas grava no MOC do grupo
-            self.core.atualizar_nota_diaria(
-               dados_video,
-               video_wikilink,
-               analise,
-               data_leitura_final,
-               caminho_destino=caminho_destino_resumo,
-               marcador_id=vid_id,
+            self.core.atualizar_resumo_no_moc(
+                dados_video,
+                video_wikilink,
+                caminho_moc=caminho_destino_resumo,
+                data_leitura=data_leitura_final,
+                video_id=vid_id,
             )
         elif registar_diario:
             self.core.atualizar_nota_diaria(
