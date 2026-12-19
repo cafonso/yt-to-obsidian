@@ -1,12 +1,11 @@
 import os
 import sys
 import re
-import json
 import datetime
 import argparse
+import logging
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
 
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
@@ -19,12 +18,23 @@ from vault.actualizar_fichas_obras import (
     executar_sincronizacao_obras_padrao,
     formatar_resumo_sincronizacao_obras,
 )
-
-from vault.colecoes import ColecoesWriter, construir_colecao_moc
-from vault.core import limpar_nome_ficheiro
-
-from zotero_catalogo import CatalogoZotero
-
+import config
+from utils import configurar_logging
+from extrator import YouTubeExtractor, extrair_id_youtube
+from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
+from vault_writer import ObsidianVaultWriter
+from servicos import (
+    NOME_HISTORICO as NOME_HISTORICO,
+    carregar_historico as carregar_historico,
+    criar_cache_local as _criar_cache_local,
+    gravar_historico as gravar_historico,
+    processar_colecao as processar_colecao,
+    processar_um_video as processar_um_video,
+    resolver_biblioteca_calibre as _resolver_biblioteca_calibre,
+    resolver_caminho_historico as _resolver_caminho_historico,
+    resolver_catalogo_zotero as _resolver_catalogo_zotero,
+    url_tem_playlist as _url_tem_playlist,
+)
 
 # Garante suporte a UTF-8 no terminal Windows para emojis e acentos
 if hasattr(sys.stdout, "reconfigure"):
@@ -34,18 +44,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-import config
-from utils import configurar_logging
-from regras import deve_saltar
-from extrator import YouTubeExtractor, extrair_id_youtube
-from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
-from vault_writer import ObsidianVaultWriter
-import logging
-
 logger = logging.getLogger("yt_obsidian")
-
-
-NOME_HISTORICO = "historico_processados.json"
 
 def _validar_cofre(caminho: str | Path) -> bool:
     p = Path(caminho)
@@ -95,299 +94,6 @@ def _imprimir_quota_esgotada(exc: Exception, stats=None) -> None:
     print("    Verifique o plano/billing em https://aistudio.google.com/")
     print("=" * 60)
     
-
-def _resolver_caminho_historico(vault_path: Optional[str | Path] = None) -> Path:
-    """Resolve o ficheiro de histórico para o cofre atual, com fallback para o diretório de trabalho."""
-    if vault_path:
-        base_dir = Path(vault_path)
-        if base_dir.exists() and base_dir.is_dir():
-            return base_dir / NOME_HISTORICO
-    return Path(NOME_HISTORICO)
-
-
-def _resolver_biblioteca_calibre(
-    valor: Optional[str] = None,
-) -> Optional[config.BibliotecaCalibreConfig]:
-    """Resolve uma biblioteca Calibre por nome conhecido ou caminho de pasta.
-
-    Devolve None se não houver biblioteca configurada nem valor indicado.
-    """
-    if not valor or not valor.strip():
-        return config.BIBLIOTECA_CALIBRE_PADRAO  # pode ser None
-
-    termo = valor.strip()
-    termo_cf = termo.casefold()
-    for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS:
-        if bib.nome.casefold() == termo_cf:
-            return bib
-
-    caminho = Path(termo)
-    if not caminho.exists():
-        logger.warning("Biblioteca Calibre indicada não existe: %s", caminho)
-        return None
-    nome = caminho.name or str(caminho)
-    return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
-
-
-def carregar_historico(caminho_historico: Path) -> dict:
-    if caminho_historico.exists():
-        try:
-            return json.loads(caminho_historico.read_text(encoding="utf-8"))
-        except Exception as e:
-            logger.warning("Não foi possível ler o histórico '%s': %s", caminho_historico, e)
-            return {}
-    return {}
-
-
-def gravar_historico(historico: dict, caminho_historico: Path) -> None:
-    try:
-        caminho_historico.parent.mkdir(parents=True, exist_ok=True)
-        caminho_historico.write_text(
-            json.dumps(historico, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except Exception as e:
-        logger.warning("Não foi possível gravar o histórico '%s': %s", caminho_historico, e)
-
-
-def _obter_vault_de_writer(writer: ObsidianVaultWriter) -> Optional[Path]:
-    for attr in ("vault_path", "caminho_vault", "vault", "base_path"):
-        valor = getattr(writer, attr, None)
-        if valor:
-            return Path(valor)
-    return None
-
-
-def _criar_cache_local(
-    vault_path: Optional[str | Path] = None,
-    sem_cache: bool = False,
-    so_cache: bool = False,
-) -> CacheLocalLLM:
-    ativo = False if sem_cache else None
-    return CacheLocalLLM(
-        vault_path=vault_path,
-        ativo=ativo,
-        apenas_leitura=so_cache and not sem_cache,
-    )
-
-
-def processar_um_video(
-    url: str,
-    extrator: YouTubeExtractor,
-    analyzer: VideoAnalyzer,
-    writer: ObsidianVaultWriter,
-    forcar: bool = False,
-    data_leitura: Optional[str] = None,
-    modo_conferencia: Optional[str] = None,
-    vault_path: Optional[str | Path] = None,
-    forcar_direto: bool = False,
-    pasta_destino: Optional[Path] = None,
-    nome_nota: Optional[str] = None,
-    prefixo_nota: Optional[str] = None,
-    registar_diario: bool = True,
-    caminho_destino_resumo: Optional[Path] = None,
-) -> bool:
-    if not data_leitura:
-        data_leitura = datetime.date.today().isoformat()
-
-    caminho_cofre = Path(vault_path) if vault_path else _obter_vault_de_writer(writer)
-    caminho_historico = _resolver_caminho_historico(caminho_cofre)
-
-    video_id = extrair_id_youtube(url)
-    historico = carregar_historico(caminho_historico)
-
-    if deve_saltar(video_id, historico, forcar):
-        return False
-
-    print("\n=======================================================")
-    print(f"▶️ A processar: {url}")
-    print("=======================================================")
-
-    dados_video = None
-    estado_video = None
-    try:
-        print("1/3 📥 A recolher metadados e transcrição do YouTube...")
-        dados_video = extrator.extrair_tudo(url)
-        if not forcar_direto and (
-            dados_video.get("is_live") or dados_video.get("live_status") in ("is_live", "is_upcoming")
-        ):
-            titulo = dados_video.get("titulo") or url
-            print(
-                f"⏭️ Transmissão ao vivo / instável detetada ({titulo}) — a saltar este vídeo "
-                "para não bloquear o processamento (poderá ser tentado novamente mais tarde)."
-            )
-            return False
-        print(f"    ✓ Título: {dados_video['titulo']}")
-        print(f"    ✓ Canal: {dados_video['canal']}")
-        if dados_video.get("transcricao"):
-            print(f"    ✓ Transcrição: {len(dados_video['transcricao'].splitlines())} linhas")
-        else:
-            print("    ✓ Áudio capturado para processamento nativo")
-
-        estado_video = analyzer.estado_pipeline.carregar(dados_video, forcar=forcar)
-        analyzer.estado_pipeline.guardar(dados_video, estado_video, passo_concluido="metadados")
-
-        duracao = dados_video.get("duracao_segundos") or 0
-        tem_transcricao = bool(dados_video.get("transcricao"))
-
-        # ------------------------------------------------------------------
-        # Deteção e Processamento de Conferências / Múltiplas Palestras (Scout)
-        # ------------------------------------------------------------------
-        deve_verificar_scout = (
-            modo_conferencia == "split"
-            or (
-                modo_conferencia != "unico"
-                and duracao > config.LIMIAR_VIDEO_LONGO_SEGUNDOS
-                and tem_transcricao
-            )
-        )
-
-        if deve_verificar_scout:
-            print("2/3 🧭 Vídeo longo detetado. A executar 'The Scout' para mapear a agenda da conferência...")
-            try:
-                agenda = analyzer.executar_scout(dados_video, forcar=forcar)
-                eh_conf_mult = agenda.eh_conferencia and len(agenda.sessoes) > 1
-                analyzer.estado_pipeline.registar_scout(
-                    dados_video=dados_video,
-                    estado=estado_video,
-                    eh_conferencia=agenda.eh_conferencia,
-                    nome_conferencia=agenda.nome_conferencia,
-                    dia=agenda.dia,
-                    dia_rotulo=agenda.dia_rotulo,
-                    proximo_passo="processar_conferencia" if eh_conf_mult else "analisar",
-                )
-
-                if eh_conf_mult:
-                    dia_rotulo = agenda.dia_rotulo or f"Dia {agenda.dia or 1}"
-                    print(f"    ✓ Conferência detetada: '{agenda.nome_conferencia}' ({dia_rotulo})")
-                    print(f"    ✓ Total de palestras identificadas: {len(agenda.sessoes)}")
-
-                    caminho_moc = analyzer.processar_conferencia_completa(
-                        dados_video, agenda, writer, data_leitura, forcar=forcar
-                    )
-
-                    analyzer.estado_pipeline.guardar(
-                        dados_video,
-                        estado_video,
-                        passo_concluido="processar_conferencia",
-                        concluido=True,
-                        erro=None,
-                    )
-
-                    if video_id:
-                        historico[video_id] = {
-                            "titulo": f"{agenda.nome_conferencia} - {dia_rotulo}",
-                            "canal": dados_video.get("canal"),
-                            "url": url,
-                            "data_leitura": data_leitura,
-                            "nota": str(caminho_moc),
-                            "tipo": "conferencia",
-                            "total_palestras": len(agenda.sessoes),
-                        }
-                        gravar_historico(historico, caminho_historico)
-
-                    print("\n🎉 Conferência integrada com sucesso no Obsidian!")
-                    return True
-                else:
-                    print("    ℹ️ O Scout determinou que este vídeo é um conteúdo contínuo (não é conferência de múltiplos oradores).")
-            except QuotaExhaustedError:
-                raise
-            except Exception as e_scout:
-                print(f"    ⚠️ Scout encontrou erro ({e_scout}). A prosseguir com o pipeline normal...")
-                if estado_video:
-                    analyzer.estado_pipeline.guardar(
-                        dados_video,
-                        estado_video,
-                        proximo_passo="analisar",
-                        erro=f"scout_erro: {str(e_scout)}",
-                    )
-
-        # ------------------------------------------------------------------
-        # Pipeline Normal (Vídeos curtos ou monólogos longos consolidados)
-        # ------------------------------------------------------------------
-        print("2/3 🧠 A analisar com Gemini Flash (extração de pessoas, livros, temas)...")
-        analise = analyzer.analisar(dados_video, forcar=forcar)
-        analyzer.estado_pipeline.guardar(
-            dados_video,
-            estado_video,
-            passo_concluido="analisar",
-            proximo_passo="escrever_nota",
-        )
-        print(f"    ✓ Título sugerido: {analise.titulo_sugerido}")
-        print(f"    ✓ Pessoas identificadas: {len(analise.pessoas)}")
-        print(f"    ✓ Obras/Livros citados: {len(analise.obras)}")
-        print(f"    ✓ Organizações: {len(analise.organizacoes)}")
-        print(f"    ✓ Artefactos: {len(analise.artefactos)}")
-        print(f"    ✓ Temas: {len(analise.temas)}")
-        if analise.capitulos:
-            print(f"    ✓ Sessões/Capítulos: {len(analise.capitulos)}")
-
-        print("3/3 📁 A gerar teia de notas no Obsidian Vault...")
-        kwargs_salvar = {}
-        if pasta_destino is not None:
-            kwargs_salvar["pasta_destino"] = pasta_destino
-        if nome_nota is not None:
-            kwargs_salvar["nome_nota"] = nome_nota
-        if prefixo_nota is not None:
-            kwargs_salvar["prefixo_nota"] = prefixo_nota
-        kwargs_salvar["registar_diario"] = registar_diario
-        if caminho_destino_resumo is not None:
-            kwargs_salvar["caminho_destino_resumo"] = caminho_destino_resumo
-        caminho_nota = writer.salvar_video(
-            dados_video,
-            analise,
-            data_leitura,
-            **kwargs_salvar,
-        )
-        print(f"    ✓ Nota do vídeo criada em: {caminho_nota}")
-
-        analyzer.estado_pipeline.guardar(
-            dados_video,
-            estado_video,
-            passo_concluido="escrever_nota",
-            concluido=True,
-            erro=None,
-        )
-
-        # Regista no histórico para não repetir custos de API desnecessários
-        if video_id:
-            historico[video_id] = {
-                "titulo": analise.titulo_sugerido,
-                "canal": dados_video.get("canal"),
-                "url": url,
-                "data_leitura": data_leitura,
-                "nota": str(caminho_nota),
-            }
-            gravar_historico(historico, caminho_historico)
-
-        print("🎉 Concluído com sucesso!")
-        return True
-    except QuotaExhaustedError:
-        raise  
-    except Exception as e:
-        print(f"❌ Erro ao processar o vídeo {url}: {str(e)}")
-        logger.exception("Falha ao processar o vídeo %s", url)
-        if dados_video:
-            try:
-                estado_recarregado = analyzer.estado_pipeline.carregar(dados_video)
-                analyzer.estado_pipeline.guardar(
-                    dados_video,
-                    estado_recarregado,
-                    erro=str(e),
-                )
-            except Exception:
-                pass
-        return False
-    finally:
-        # Garante que o áudio temporário é sempre apagado, mesmo em caso de erro
-        if dados_video and dados_video.get("caminho_audio"):
-            caminho_audio = dados_video["caminho_audio"]
-            if os.path.exists(caminho_audio):
-                try:
-                    os.remove(caminho_audio)
-                except Exception:
-                    pass
-
 
 def processar_ficheiro_lista(
     caminho_lista: str,
@@ -552,26 +258,6 @@ def limpar_cache_local(cache: CacheLocalLLM, confirmar: bool = True) -> None:
             return
     removidos = cache.limpar()
     print(f"✓ Cache limpo ({removidos} ficheiro(s) removido(s)).")
-
-
-def _resolver_catalogo_zotero(
-    zotero_dir: Optional[str | Path] = None,
-) -> Optional[CatalogoZotero]:
-    """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
-    if not getattr(config, "ZOTERO_ATIVADO", True):
-        return None
-
-    destino = Path(zotero_dir) if zotero_dir else getattr(config, "ZOTERO_DATA_DIR", None)
-    if not destino or not Path(destino).exists():
-        return None
-
-    try:
-        catalogo = CatalogoZotero(zotero_dir=Path(destino))
-        catalogo.carregar()
-        return catalogo
-    except Exception as exc:
-        logger.warning("Catálogo Zotero ignorado por erro: %s", exc)
-        return None
 
 
 def menu_interativo(
@@ -806,203 +492,6 @@ def menu_interativo(
 
 
 
-
-def processar_colecao(
-    url: str,
-    extrator: YouTubeExtractor,
-    analyzer: VideoAnalyzer,
-    writer: ObsidianVaultWriter,
-    *,
-    tipo_colecao: str = "playlist",
-    nome_colecao: Optional[str] = None,
-    codigo_pasta: Optional[str] = None,
-    prefixo_item: Optional[str] = None,
-    bonus_ultimos: int = 0,
-    rotulo_bonus: str = "Bónus",
-    tags_extra: Optional[list[str]] = None,
-    processar_videos: bool = False,
-    saltar_bonus: bool = False,
-    max_videos: Optional[int] = None,
-    forcar: bool = False,
-    modo_conferencia: Optional[str] = None,
-    vault_path: Optional[str | Path] = None,
-    data_leitura: Optional[str] = None,
-) -> Path:
-    """Extrai uma playlist/coleção, gera/atualiza o MOC na subpasta própria e processa os vídeos."""
-    hoje = data_leitura or datetime.date.today().isoformat()
-    print(f"\n📚 A extrair coleção/playlist do YouTube: {url}")
-    dados_playlist = extrator.extrair_playlist(url)
-    colecao = construir_colecao_moc(
-        dados_playlist,
-        tipo_colecao=tipo_colecao,
-        nome=nome_colecao,
-        codigo_pasta=codigo_pasta,
-        prefixo_item=prefixo_item,
-        bonus_ultimos=bonus_ultimos,
-        rotulo_bonus=rotulo_bonus,
-        tags_extra=tags_extra,
-    )
-
-    colecoes_writer = ColecoesWriter(writer)
-    pasta_colecao = colecoes_writer.obter_pasta_colecao(colecao)
-    caminho_moc_alvo = pasta_colecao / f"{colecoes_writer.nome_base_moc(colecao)}.md"
-    ja_existia_moc = caminho_moc_alvo.exists()
-
-    caminho_cofre = Path(vault_path) if vault_path else _obter_vault_de_writer(writer)
-    caminho_historico = _resolver_caminho_historico(caminho_cofre)
-    historico_inicial = carregar_historico(caminho_historico)
-
-    if not forcar:
-        for item in colecao.itens:
-            vid_id = item.video_id or (extrair_id_youtube(item.url) if item.url else None)
-            if not vid_id or vid_id not in historico_inicial:
-                continue
-            entrada_hist = historico_inicial[vid_id]
-            nota_hist = entrada_hist.get("nota") if isinstance(entrada_hist, dict) else None
-            caminho_hist = Path(nota_hist) if nota_hist else None
-            item.estado = "processado"
-            if caminho_hist:
-                item.stem_nota = caminho_hist.stem
-                if caminho_hist.exists():
-                    colecoes_writer.vincular_nota_individual(caminho_hist, colecao, item)
-
-    if not processar_videos:
-        caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-            colecao,
-            data_leitura=hoje,
-            registar_diario=True,
-        )
-        print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
-        return caminho_moc
-
-    caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-        colecao,
-        data_leitura=hoje,
-        registar_diario=False,
-    )
-
-    limite = max_videos if (max_videos is None or max_videos > 0) else 0
-    processados_sessao = 0
-
-    try:
-        for item in colecao.itens:
-            if limite is not None and processados_sessao >= limite:
-                print(f"⏸️ Limite da sessão atingido ({limite} vídeo(s)). Corre novamente para retomar.")
-                break
-            if saltar_bonus and getattr(item, "e_bonus", False):
-                print(f"⏭️ A saltar bónus: {item.titulo}")
-                if item.estado == "pendente":
-                    item.estado = "ignorado"
-                    caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-                        colecao,
-                        data_leitura=hoje,
-                        registar_diario=False,
-                    )
-                continue
-            if not getattr(item, "url", None):
-                item.estado = "erro"
-                caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-                    colecao,
-                    data_leitura=hoje,
-                    registar_diario=False,
-                )
-                continue
-            if item.estado == "processado" and not forcar:
-                print(f"⏭️ Já processado anteriormente: {item.titulo}")
-                continue
-
-            stem_item = colecoes_writer.formatar_stem_item(colecao, item)
-            if colecao.prefixo_item:
-                prefixo_nota = f"{limpar_nome_ficheiro(colecao.prefixo_item)} {item.ordem:02d} - "
-            else:
-                prefixo_nota = f"{item.ordem:02d} - "
-
-            fez = processar_um_video(
-                item.url,
-                extrator,
-                analyzer,
-                writer,
-                forcar=forcar,
-                data_leitura=hoje,
-                modo_conferencia=modo_conferencia,
-                vault_path=str(caminho_cofre) if caminho_cofre else None,
-                pasta_destino=pasta_colecao,
-                prefixo_nota=prefixo_nota,
-                registar_diario=False,
-                caminho_destino_resumo=caminho_moc,
-            )
-
-            vid_id = item.video_id or extrair_id_youtube(item.url)
-            hist_atual = carregar_historico(caminho_historico)
-            entrada_atual = hist_atual.get(vid_id) if vid_id else None
-            nota_str = entrada_atual.get("nota") if isinstance(entrada_atual, dict) else None
-            titulo_hist = entrada_atual.get("titulo") if isinstance(entrada_atual, dict) else None
-
-            if fez:
-                processados_sessao += 1
-                item.estado = "processado"
-                if titulo_hist:
-                    item.titulo = titulo_hist
-                caminho_nota = Path(nota_str) if nota_str else (pasta_colecao / f"{stem_item}.md")
-                if caminho_nota.exists():
-                    item.stem_nota = caminho_nota.stem
-                    colecoes_writer.vincular_nota_individual(caminho_nota, colecao, item)
-                else:
-                    item.stem_nota = stem_item
-            elif vid_id and vid_id in hist_atual:
-                item.estado = "processado"
-                if nota_str:
-                    caminho_nota = Path(nota_str)
-                    item.stem_nota = caminho_nota.stem
-                    if caminho_nota.exists():
-                        colecoes_writer.vincular_nota_individual(caminho_nota, colecao, item)
-            else:
-                item.estado = "erro"
-
-            caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-                colecao,
-                data_leitura=hoje,
-                registar_diario=False,
-            )
-        logger.info(
-            f"DIAG colecao_fim | itens={len(colecao.itens)} | "
-            f"processados_sessao={processados_sessao} | "
-            f"pasta={pasta_colecao} | moc={caminho_moc} | ja_existia={ja_existia_moc}"
-        )
-    finally:
-        modo_diario = "continuacao" if ja_existia_moc else "início"
-        caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
-            colecao,
-            data_leitura=hoje,
-            modo_diario=modo_diario,
-            registar_diario=True,
-        )
-
-    print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
-    return caminho_moc
-
-
-def _url_tem_playlist(url: str) -> bool:
-    """Deteta se o URL contém referência a uma playlist/coleção do YouTube."""
-    if not url:
-        return False
-    try:
-        parsed = urlparse(url.strip())
-    except Exception:
-        return False
-
-    caminho = (parsed.path or "").lower()
-    if "/playlist" in caminho:
-        return True
-
-    qs = parse_qs(parsed.query or "")
-    valores_list = [v.strip() for v in qs.get("list", []) if v and v.strip()]
-    if not valores_list:
-        return False
-
-    # Ignora playlists especiais do sistema do YouTube se quiseres só coleções utilizador
-    especiais_ignoradas = {"LL", "WL"}
-    return any(v not in especiais_ignoradas for v in valores_list)
 
 def main() -> None:
     global logger

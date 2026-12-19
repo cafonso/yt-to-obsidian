@@ -25,13 +25,13 @@ from vault.actualizar_fichas_obras import (
 from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
 
-from main import (
-    processar_um_video,
-    processar_colecao,
-    _url_tem_playlist,
+from servicos import (
     carregar_historico,
-    _resolver_caminho_historico,
-    _resolver_catalogo_zotero,
+    processar_colecao,
+    processar_um_video,
+    resolver_caminho_historico as _resolver_caminho_historico,
+    resolver_catalogo_zotero as _resolver_catalogo_zotero,
+    url_tem_playlist as _url_tem_playlist,
 )
 
 

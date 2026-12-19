@@ -152,7 +152,6 @@ def test_app_usa_vault_path_da_sidebar_em_todas_as_abas(tmp_path: Path, monkeypa
         chamadas_processar.append(kwargs)
         return True
 
-    import main as main_mod
     import analyzer as analyzer_mod
     import extrator as extrator_mod
 
@@ -162,7 +161,9 @@ def test_app_usa_vault_path_da_sidebar_em_todas_as_abas(tmp_path: Path, monkeypa
         vault_passado_ao_analyzer.append(vault_path)
         return SimpleNamespace(estado_pipeline=SimpleNamespace(carregar=lambda _d: None))
 
-    monkeypatch.setattr(main_mod, "processar_um_video", fake_processar_um_video)
+    import servicos as servicos_mod
+
+    monkeypatch.setattr(servicos_mod, "processar_um_video", fake_processar_um_video)
     monkeypatch.setattr(extrator_mod, "YouTubeExtractor", lambda: object())
     monkeypatch.setattr(analyzer_mod, "VideoAnalyzer", fake_video_analyzer)
 

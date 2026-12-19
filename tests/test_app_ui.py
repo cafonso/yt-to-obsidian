@@ -142,8 +142,8 @@ def _carregar_app_com_fakes(
     monkeypatch.setattr("extrator.YouTubeExtractor", _FakeExtractor)
     monkeypatch.setattr("analyzer.VideoAnalyzer", _FakeAnalyzer)
     monkeypatch.setattr("vault_writer.ObsidianVaultWriter", _FakeWriter)
-    monkeypatch.setattr("main._resolver_caminho_historico", lambda _vp=None: hist_path)
-    monkeypatch.setattr("main.processar_um_video", processar_fn)
+    monkeypatch.setattr("servicos.resolver_caminho_historico", lambda _vp=None: hist_path)
+    monkeypatch.setattr("servicos.processar_um_video", processar_fn)
 
     if "app" in sys.modules:
         mod = importlib.reload(sys.modules["app"])
@@ -275,17 +275,17 @@ def test_app_ui_processar_colecao_chama_pipeline(monkeypatch, tmp_path):
     )
     st_fake.button = lambda label, **kwargs: "Processar Coleção" in label
 
-    import main as main_mod
+    import servicos as servicos_mod
 
     monkeypatch.setitem(sys.modules, "streamlit", st_fake)
-    monkeypatch.setattr(main_mod, "processar_um_video", lambda **kwargs: False)
+    monkeypatch.setattr(servicos_mod, "processar_um_video", lambda **kwargs: False)
 
     def _fake_processar_colecao(url, extrator, analyzer, writer, **kwargs):
         recebido["url"] = url
         recebido.update(kwargs)
         return tmp_path / "Videos" / "PL123456" / "PL123456.md"
 
-    monkeypatch.setattr(main_mod, "processar_colecao", _fake_processar_colecao)
+    monkeypatch.setattr(servicos_mod, "processar_colecao", _fake_processar_colecao)
 
     import extrator as extrator_mod
     import analyzer as analyzer_mod

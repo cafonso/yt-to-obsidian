@@ -415,7 +415,9 @@ def test_processar_colecao_cria_notas_na_subpasta_e_atualiza_moc(tmp_path: Path,
                 temas=["Sistemas"],
             )
 
-    monkeypatch.setattr(main_mod, "extrair_id_youtube", lambda u: u.split("v=")[-1] if "v=" in u else None)
+    import servicos as servicos_mod
+
+    monkeypatch.setattr(servicos_mod, "extrair_id_youtube", lambda u: u.split("v=")[-1] if "v=" in u else None)
 
     # 1.ª execução: apenas 1 vídeo (max_videos=1)
     caminho_moc = main_mod.processar_colecao(

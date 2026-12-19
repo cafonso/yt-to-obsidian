@@ -436,7 +436,7 @@ class ObsidianVaultWriter:
 
     def _carregar_historico_vault(self) -> Dict[str, Any]:
         """Carrega o histórico associado a este cofre, se existir."""
-        from main import _resolver_caminho_historico, carregar_historico
+        from servicos import carregar_historico, resolver_caminho_historico as _resolver_caminho_historico
 
         caminho_hist = _resolver_caminho_historico(Path(self.vault_path).resolve())
         if not caminho_hist.exists():

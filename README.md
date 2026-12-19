@@ -378,6 +378,7 @@ Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o mod
 ├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
 ├── scripts/
 │   └── listar-modelos.py
+├── servicos.py                   # Camada de serviços (orquestração de vídeos, coleções, histórico e catálogos)
 ├── sincronizacao_obras_estado.py # Gestão de estado incremental da sincronização de obras
 ├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
 ├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
