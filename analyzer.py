@@ -9,13 +9,20 @@ from models import (
 import config
 from extrator import formatar_tempo
 from canonicalizer import Canonicalizer
-import random
 import re
 from config import FALLBACK_MODEL
 from cache_local import CacheLocalLLM, GestorEstadoPipeline
+from llm_cliente import (
+    QuotaExhaustedError as QuotaExhaustedError,
+    calcular_espera as _calcular_espera,  # noqa: F401
+    chamar_gemini_com_retry,
+    chamar_openai_compativel,
+    eh_erro_transitorio as _eh_erro_transitorio,  # noqa: F401
+    executar_com_fallback,
+    extrair_retry_after as _extrair_retry_after,  # noqa: F401
+)
 import unicodedata
 from pathlib import Path
-import json
 
 
 
@@ -30,43 +37,6 @@ try:
     OPENAI_DISPONIVEL = True
 except ImportError:
     OPENAI_DISPONIVEL = False
-
-class QuotaExhaustedError(Exception):
-    """Levantada quando a API Gemini devolve 429 RESOURCE_EXHAUSTED (quota esgotada)."""
-
-    def __init__(self, mensagem: str, contexto: str = "video"):
-        super().__init__(mensagem)
-        self.contexto = contexto
-
-_CODIGOS_OU_TOKENS_TRANSITORIOS = (
-    "500",
-    "internal",
-    "503",
-    "unavailable",
-    "504",
-    "deadlineexceeded",
-    "deadline exceeded",
-    "timed out",
-    "timeout",
-)
-
-# por minuto. Os tokens estão em minúsculas; o teste faz casefold do erro.
-_TOKENS_QUOTA_ESGOTADA = (
-    "429",
-    "resource_exhausted",
-    "perday",      # cobre também "GenerateRequestsPerDay"
-    "per day",
-)
-
-
-def _eh_erro_transitorio(exc: Exception, quota_diaria: bool = False) -> bool:
-    if quota_diaria:
-        return False
-
-    texto = f"{type(exc).__name__} {exc}".lower()
-    return any(token in texto for token in _CODIGOS_OU_TOKENS_TRANSITORIOS)
-    
-
 
 INSTRUCOES_EXTRACAO_COMUNS = """
 INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
@@ -101,52 +71,6 @@ INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
 Responde estritamente de acordo com o esquema JSON fornecido.
 """
 
-
-def _extrair_retry_after(erro_str: str) -> Optional[float]:
-    """
-    Tenta extrair um valor de Retry-After (segundos) da mensagem de erro.
-    O SDK do google-genai às vezes inclui o header na string de exceção.
-    Devolve None se não encontrar.
-    """
-    m = re.search(r'retry[_\- ]?after\s*[:=]\s*"?(\d+(?:\.\d+)?)\s*s?"?', erro_str, re.IGNORECASE)
-    if m:
-        try:
-            return float(m.group(1))
-        except ValueError:
-            return None
-    return None
-
-def _calcular_espera(tentativa: int, erro_str: str) -> float:
-    """
-    Calcula o intervalo de espera para a tentativa N (1-indexed) em erros transitórios.
-
-    - Não calcula espera para 429 (quota esgotada não deve fazer retry).
-    - Se for 503, usa base específica (mais curta).
-    - Caso contrário, usa a base geral.
-    - Aplica exponencial 2^(tentativa-1), limitada ao teto.
-    - Aplica jitter ±GEMINI_BACKOFF_JITTER.
-    - Respeita Retry-After se presente e a flag estiver ligada.
-    """
-    erro_lower = erro_str.lower()
-
-    if "503" in erro_str or "unavailable" in erro_lower:
-        base = config.GEMINI_BACKOFF_BASE_503
-    else:
-        base = config.GEMINI_BACKOFF_BASE_SEGUNDOS
-
-    espera = base * (2 ** (tentativa - 1))
-    espera = min(espera, config.GEMINI_BACKOFF_TETO_SEGUNDOS)
-
-    if config.GEMINI_BACKOFF_JITTER > 0:
-        fator = 1.0 + random.uniform(-config.GEMINI_BACKOFF_JITTER, config.GEMINI_BACKOFF_JITTER)
-        espera = max(1.0, espera * fator)
-
-    if config.GEMINI_RESPEITAR_RETRY_AFTER:
-        ra = _extrair_retry_after(erro_str)
-        if ra is not None:
-            espera = min(ra, config.GEMINI_BACKOFF_TETO_SEGUNDOS)
-
-    return espera
 
 def _chave_frase(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).lower().strip()
@@ -252,148 +176,36 @@ class VideoAnalyzer:
   
 
     def _chamar_gemini_com_retry(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig, max_tentativas: int = None):
-        if max_tentativas is None:
-            max_tentativas = config.GEMINI_MAX_TENTATIVAS
+        return chamar_gemini_com_retry(
+            self.client,
+            modelo,
+            conteudos,
+            config_obj,
+            max_tentativas=max_tentativas,
+            sleep_fn=time.sleep,
+        )
 
-        for tentativa in range(1, max_tentativas + 1):
-            try:
-                print(f"    📡 A aguardar resposta do Gemini ({modelo}) [tentativa {tentativa}/{max_tentativas}]...", flush=True)
-                return self.client.models.generate_content(
-                    model=modelo,
-                    contents=conteudos,
-                    config=config_obj,
-                )
-            except Exception as e:
-                erro_str = str(e)
-                erro_lower = erro_str.lower()
-
-                codigo = (
-                    getattr(e, "code", None)
-                    or getattr(e, "status_code", None)
-                    or getattr(getattr(e, "response", None), "status_code", None)
-                )
-                codigo_str = str(codigo).strip() if codigo is not None else ""
-                if codigo_str == "429" or any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA):
-                    raise QuotaExhaustedError(
-                        f"Quota da API Gemini esgotada: {erro_str[:200]}"
-                    ) from e
-
-                transitorio = _eh_erro_transitorio(e, quota_diaria=False)
-                if not transitorio or tentativa >= max_tentativas:
-                    raise
-
-                espera = _calcular_espera(tentativa, erro_str)
-                print(
-                    f"    ⚠️ Erro/Timeout ({erro_str[:60]}...). "
-                    f"A aguardar {espera:.1f}s antes da tentativa {tentativa + 1}/{max_tentativas}...",
-                    flush=True,
-                )
-                time.sleep(espera)
-    
     def _chamar_groq(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig):
-        """Fallback para Groq. Usa JSON mode + Pydantic para manter o schema.
-    
-        O parâmetro `modelo` tem prioridade. Se for None ou vazio, usa config.GROQ_MODEL.
-        """
-        if not self.groq_client:
-            raise RuntimeError("Cliente Groq não disponível.")
-
-        schema = getattr(config_obj, "response_schema", None)
-        if schema is None:
-            raise ValueError("Schema Pydantic necessário para o fallback Groq.")
-
-        # Prioridade: argumento > config
-        modelo_final = (modelo or "").strip() or config.GROQ_MODEL
-
-        prompt = conteudos[0] if isinstance(conteudos[0], str) else str(conteudos[0])
-
-        system = (
-            "Responde EXCLUSIVAMENTE com um objeto JSON válido que respeite o schema pedido. "
-            "Não incluas markdown, explicações nem texto fora do JSON."
+        """Fallback para Groq. Usa JSON mode + Pydantic para manter o schema."""
+        return chamar_openai_compativel(
+            self.groq_client,
+            "Groq",
+            modelo,
+            config.GROQ_MODEL,
+            conteudos,
+            config_obj,
         )
 
-        try:
-            json_schema = schema.model_json_schema()
-        except Exception:
-            json_schema = {}
-
-        user_prompt = (
-            f"{prompt}\n\nSCHEMA JSON ESPERADO:\n"
-            f"{json.dumps(json_schema, indent=2, ensure_ascii=False)}"
-        )
-
-        try:
-            completion = self.groq_client.chat.completions.create(
-                model=modelo_final,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=getattr(config_obj, "temperature", 0.2),
-                response_format={"type": "json_object"},
-                max_tokens=8192,
-            )
-            raw = completion.choices[0].message.content
-            data = json.loads(raw)
-            parsed = schema.model_validate(data)
-  
-            class _FakeResponse:
-                def __init__(self, parsed):
-                    self.parsed = parsed
-
-            return _FakeResponse(parsed)
-        except Exception as e:
-            raise RuntimeError(f"Falha no Groq ({modelo_final}): {e}") from e
     def _chamar_dit(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig):
         """Fallback para DIT.ai (OpenAI-compatible). Usa JSON mode + Pydantic."""
-        if not self.dit_client:
-            raise RuntimeError("Cliente DIT não disponível.")
-
-        schema = getattr(config_obj, "response_schema", None)
-        if schema is None:
-            raise ValueError("Schema Pydantic necessário para o fallback DIT.")
-
-        modelo_final = (modelo or "").strip() or config.DIT_MODEL
-        prompt = conteudos[0] if isinstance(conteudos[0], str) else str(conteudos[0])
-
-        system = (
-            "Responde EXCLUSIVAMENTE com um objeto JSON válido que respeite o schema pedido. "
-            "Não incluas markdown, explicações nem texto fora do JSON."
+        return chamar_openai_compativel(
+            self.dit_client,
+            "DIT",
+            modelo,
+            config.DIT_MODEL,
+            conteudos,
+            config_obj,
         )
-
-        try:
-            json_schema = schema.model_json_schema()
-        except Exception:
-            json_schema = {}
-
-        user_prompt = (
-            f"{prompt}\n\nSCHEMA JSON ESPERADO:\n"
-            f"{json.dumps(json_schema, indent=2, ensure_ascii=False)}"
-        )
-
-        try:
-            completion = self.dit_client.chat.completions.create(
-                model=modelo_final,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=getattr(config_obj, "temperature", 0.2),
-                response_format={"type": "json_object"},
-                max_tokens=8192,
-            )
-            raw = completion.choices[0].message.content
-            data = json.loads(raw)
-            parsed = schema.model_validate(data)
-
-            class _FakeResponse:
-                def __init__(self, parsed):
-                    self.parsed = parsed
-
-            return _FakeResponse(parsed)
-        except Exception as e:
-            raise RuntimeError(f"Falha no DIT ({modelo_final}): {e}") from e
-
 
     def _chamar_com_fallback(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig):
         """Tenta os provedores por ordem até um funcionar:
@@ -405,9 +217,11 @@ class VideoAnalyzer:
 
         if self.fallback_model and self.fallback_model != modelo:
             tentativas.append(
-                ("Gemini-lite",
-                 lambda m: self._chamar_gemini_com_retry(m, conteudos, config_obj),
-                 self.fallback_model)
+                (
+                    "Gemini-lite",
+                    lambda m: self._chamar_gemini_com_retry(m, conteudos, config_obj),
+                    self.fallback_model,
+                )
             )
 
         if getattr(self, "groq_client", None):
@@ -420,25 +234,7 @@ class VideoAnalyzer:
                 ("DIT", lambda m: self._chamar_dit(m, conteudos, config_obj), config.DIT_MODEL)
             )
 
-        erros = []
-        ultimo_erro = None
-
-        for nome, funcao, modelo_usar in tentativas:
-            try:
-                print(f"    → A tentar {nome} ({modelo_usar})...", flush=True)
-                return funcao(modelo_usar)
-            except Exception as e:
-                ultimo_erro = e
-                erros.append(f"{nome}: {e}")
-                print(f"    ⚠️ {nome} falhou: {str(e)[:120]}", flush=True)
-                continue
-
-        # Sem nenhum fallback configurado (só o primário foi tentado):
-        # propaga o erro original, preservando o contrato antigo.
-        if len(tentativas) == 1 and ultimo_erro is not None:
-            raise ultimo_erro
-
-        raise RuntimeError("Todos os fornecedores falharam:\n" + "\n".join(erros))    
+        return executar_com_fallback(tentativas)    
     
     
     def _preparar_contexto_scout(self, dados_video: Dict[str, Any]) -> str:
