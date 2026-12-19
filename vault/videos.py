@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from extrator import extrair_id_youtube
+import config
 from models import AnaliseVideo, VideoCitado
 from utils import eh_nome_valido_pessoa, eh_organizacao
 from vault.core import (
@@ -47,6 +48,188 @@ def _resolver_caminho_nota_video(
     rotulo_extra = f" ({sufixo_id})"
     base_desambiguada = f"{nome_base[: max(1, limite - len(rotulo_extra))].rstrip(' .')}{rotulo_extra}"
     return pasta_videos / f"{base_desambiguada}.md"
+
+
+def _extrair_stem_wikilink(item: str) -> Optional[str]:
+    match = re.search(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]", (item or "").strip())
+    if not match:
+        return None
+    stem = match.group(1).strip()
+    return stem or None
+
+
+def construir_grafo_citacoes_cofre(pasta_videos: Path) -> Dict[str, List[str]]:
+    """Constrói um mapa `{stem_nota: [stem_citado, ...]}` a partir do YAML das notas em `Videos/`."""
+    grafo: Dict[str, List[str]] = {}
+    if not pasta_videos.exists():
+        return grafo
+
+    for caminho_md in pasta_videos.rglob("*.md"):
+        if "Canais" in caminho_md.parts:
+            continue
+        try:
+            texto = caminho_md.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        match_fm = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", texto)
+        if not match_fm:
+            continue
+        itens_raw = _extrair_itens_lista_yaml(match_fm.group(1), "videos_citados")
+        if not itens_raw:
+            continue
+        stems: List[str] = []
+        vistos: set[str] = set()
+        for raw in itens_raw:
+            stem = _extrair_stem_wikilink(raw)
+            if stem and stem not in vistos:
+                stems.append(stem)
+                vistos.add(stem)
+        if stems:
+            grafo[caminho_md.stem] = stems
+    return grafo
+
+
+def renderizar_arvore_videos_citados(
+    stem_raiz: str,
+    citacoes_diretas: List[str],
+    grafo_cofre: Dict[str, List[str]],
+    max_depth: int = 2,
+) -> str:
+    """Renderiza uma árvore reticular de vídeos citados até `max_depth` níveis.
+
+    Devolve string vazia se `max_depth < 2` ou se nenhum vídeo citado direto possuir
+    sub-citações registadas no cofre (evitando duplicar a secção linear de nível 1).
+    """
+    if max_depth < 2 or not citacoes_diretas:
+        return ""
+
+    stems_diretos: List[str] = []
+    vistos_diretos: set[str] = set()
+    for item in citacoes_diretas:
+        stem = _extrair_stem_wikilink(item)
+        if stem and stem != stem_raiz and stem not in vistos_diretos:
+            stems_diretos.append(stem)
+            vistos_diretos.add(stem)
+
+    if not stems_diretos:
+        return ""
+
+    # Só renderiza a secção reticular quando existe pelo menos 1 ligação de profundidade >= 2
+    tem_nivel_2 = any(
+        any(f != stem_raiz for f in grafo_cofre.get(s, []))
+        for s in stems_diretos
+    )
+    if not tem_nivel_2:
+        return ""
+
+    linhas: List[str] = [
+        "\n---\n\n## 🕸️ Cadeia de Vídeos Citados\n",
+        f"\n> Profundidade máxima: `{max_depth}` nível(eis)\n\n",
+    ]
+    ja_expandidos: set[str] = set()
+
+    def _visitar(stem: str, nivel: int, ancestrais: set[str]) -> None:
+        indent = "  " * (nivel - 1)
+        if stem in ancestrais:
+            linhas.append(f"{indent}- [[{stem}]] *(ciclo)*\n")
+            return
+
+        filhos = [f for f in grafo_cofre.get(stem, []) if f != stem]
+        if stem in ja_expandidos and filhos:
+            linhas.append(f"{indent}- [[{stem}]] *(já listado acima)*\n")
+            return
+
+        if nivel >= max_depth:
+            if filhos:
+                n = len(filhos)
+                sufixo = f" *(+{n} referência{'s' if n != 1 else ''} além do nível {max_depth})*"
+            else:
+                sufixo = ""
+            linhas.append(f"{indent}- [[{stem}]]{sufixo}\n")
+            return
+
+        linhas.append(f"{indent}- [[{stem}]]\n")
+        if filhos:
+            ja_expandidos.add(stem)
+            novos_ancestrais = ancestrais | {stem}
+            for filho in filhos:
+                _visitar(filho, nivel + 1, novos_ancestrais)
+
+    for s in stems_diretos:
+        _visitar(s, nivel=1, ancestrais={stem_raiz})
+
+    return "".join(linhas)
+
+
+_PADRAO_SECCAO_CADEIA = re.compile(
+    r"(?m)(?:\r?\n---\s*)?\r?\n+##\s+🕸️\s+Cadeia de Vídeos Citados\s*\r?\n[\s\S]*?(?=\r?\n---\s*\r?\n+##\s+|\r?\n##\s+|\Z)"
+)
+_PADRAO_FIM_VIDEOS_CITADOS = re.compile(
+    r"(?m)^##\s+🎬\s+Vídeos Citados / Referenciados\s*\r?\n[\s\S]*?(?=\r?\n---\s*\r?\n+##\s+|\r?\n##\s+|\Z)"
+)
+
+
+def atualizar_cadeias_citacoes_no_cofre(
+    pasta_videos: Path,
+    max_depth: int = 2,
+    escrever_fn=None,
+) -> Dict[str, int]:
+    """Atualiza a secção '## 🕸️ Cadeia de Vídeos Citados' em todas as notas existentes."""
+    stats = {"analisadas": 0, "atualizadas": 0, "com_cadeia": 0}
+    if not pasta_videos.exists():
+        return stats
+
+    grafo = construir_grafo_citacoes_cofre(pasta_videos)
+
+    for caminho_md in sorted(pasta_videos.rglob("*.md")):
+        if "Canais" in caminho_md.parts:
+            continue
+        try:
+            conteudo = caminho_md.read_text(encoding="utf-8")
+        except OSError:
+            continue
+
+        match_fm = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", conteudo)
+        if not match_fm:
+            continue
+        videos_citados_yaml = _extrair_itens_lista_yaml(match_fm.group(1), "videos_citados")
+        if not videos_citados_yaml and "## 🕸️ Cadeia de Vídeos Citados" not in conteudo:
+            continue
+
+        stats["analisadas"] += 1
+        novo_bloco = renderizar_arvore_videos_citados(
+            caminho_md.stem,
+            videos_citados_yaml,
+            grafo,
+            max_depth=max_depth,
+        )
+        if novo_bloco:
+            stats["com_cadeia"] += 1
+
+        sem_cadeia = _PADRAO_SECCAO_CADEIA.sub("", conteudo).rstrip() + "\n"
+        if novo_bloco:
+            match_vc = _PADRAO_FIM_VIDEOS_CITADOS.search(sem_cadeia)
+            if match_vc:
+                pos = match_vc.end()
+                atualizado = (
+                    sem_cadeia[:pos].rstrip()
+                    + "\n"
+                    + novo_bloco
+                    + ("\n" + sem_cadeia[pos:].lstrip("\r\n") if sem_cadeia[pos:].strip() else "")
+                )
+            else:
+                atualizado = sem_cadeia.rstrip() + "\n" + novo_bloco
+        else:
+            atualizado = sem_cadeia
+
+        if atualizado != conteudo:
+            if escrever_fn is not None:
+                escrever_fn(caminho_md, atualizado)
+            else:
+                caminho_md.write_text(atualizado, encoding="utf-8")
+            stats["atualizadas"] += 1
+
+    return stats
 
 
 class VideosWriter:
@@ -129,6 +312,7 @@ class VideosWriter:
         prefixo_nota: Optional[str] = None,
         registar_diario: bool = True,
         caminho_destino_resumo: Optional[Path] = None,
+        profundidade_citacoes: Optional[int] = None,
     ) -> Path:
         """Cria a nota principal do vídeo e dispara a criação/atualização de todas as entidades conectadas."""
         if not data_leitura:
@@ -254,6 +438,21 @@ class VideosWriter:
 
         if bloco_videos_citados:
             nota += bloco_videos_citados
+            max_depth = (
+                profundidade_citacoes
+                if profundidade_citacoes is not None
+                else getattr(config, "PROFUNDIDADE_CITACOES_PADRAO", 2)
+            )
+            if videos_citados_links and max_depth >= 2:
+                grafo_citacoes = construir_grafo_citacoes_cofre(self.core.pasta_videos)
+                bloco_cadeia = renderizar_arvore_videos_citados(
+                    caminho_video.stem,
+                    videos_citados_links,
+                    grafo_citacoes,
+                    max_depth=max_depth,
+                )
+                if bloco_cadeia:
+                    nota += bloco_cadeia
 
         if organizacoes_todas:
             nota += "\n---\n\n## 🏢 Organizações & Entidades\n"

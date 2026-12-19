@@ -312,3 +312,141 @@ def test_carrega_historico_automaticamente_quando_omitido(vault_writer: Obsidian
     assert nota_path.exists()
     assert chamadas["carregou"] == 1
     assert chamadas["resolveu"] == 1
+
+
+def test_arvore_videos_citados_respeita_profundidade_e_ciclos():
+    from vault.videos import renderizar_arvore_videos_citados
+
+    grafo = {
+        "Video A": ["Video A1", "Video A2", "Video Raiz"],
+        "Video A1": ["Video A1x"],
+        "Video B": ["Video B1"],
+    }
+
+    md_d2 = renderizar_arvore_videos_citados(
+        "Video Raiz",
+        ["[[Video A]]", "[[Video B]]", "[[Video C]]"],
+        grafo,
+        max_depth=2,
+    )
+    assert "## 🕸️ Cadeia de Vídeos Citados" in md_d2
+    assert "> Profundidade máxima: `2` nível(eis)" in md_d2
+    assert "- [[Video A]]\n  - [[Video A1]] *(+1 referência além do nível 2)*\n  - [[Video A2]]\n  - [[Video Raiz]] *(ciclo)*" in md_d2
+    assert "- [[Video B]]\n  - [[Video B1]]" in md_d2
+    assert "- [[Video C]]\n" in md_d2
+    assert "Video A1x" not in md_d2
+
+    md_d3 = renderizar_arvore_videos_citados(
+        "Video Raiz",
+        ["[[Video A]]"],
+        grafo,
+        max_depth=3,
+    )
+    assert "> Profundidade máxima: `3` nível(eis)" in md_d3
+    assert "    - [[Video A1x]]" in md_d3
+
+
+def test_arvore_videos_citados_vazia_quando_sem_nivel_2():
+    from vault.videos import renderizar_arvore_videos_citados
+
+    assert (
+        renderizar_arvore_videos_citados("Raiz", ["[[Video A]]"], {}, max_depth=2) == ""
+    )
+    assert (
+        renderizar_arvore_videos_citados(
+            "Raiz",
+            ["[[Video A]]"],
+            {"Video A": ["Video A1"]},
+            max_depth=1,
+        )
+        == ""
+    )
+
+
+def test_salvar_video_inclui_cadeia_reticular_quando_ha_nivel_2(temp_vault: Path):
+    videos_dir = temp_vault / "Videos"
+    videos_dir.mkdir(parents=True, exist_ok=True)
+    (videos_dir / "Video A1.md").write_text(
+        "---\ntipo: video\nvideos_citados: []\n---\n# Video A1\n",
+        encoding="utf-8",
+    )
+    (videos_dir / "Video A.md").write_text(
+        '---\ntipo: video\nvideos_citados:\n  - "[[Video A1]]"\n---\n# Video A\n',
+        encoding="utf-8",
+    )
+
+    caminho_hist = _resolver_caminho_historico(temp_vault)
+    gravar_historico(
+        {
+            "vidAAA11111": {
+                "titulo": "Video A",
+                "nota": str(videos_dir / "Video A.md"),
+            }
+        },
+        caminho_hist,
+    )
+
+    writer = ObsidianVaultWriter(str(temp_vault), validar_links=False)
+    dados_video = {
+        "titulo": "Video Raiz",
+        "canal": "Discover AI",
+        "canal_url": "https://www.youtube.com/@DiscoverAI",
+        "data": "2026-12-19",
+        "url": "https://www.youtube.com/watch?v=raiz9999999",
+        "descricao": "Descrição.",
+    }
+    analise = AnaliseVideo(
+        titulo_sugerido="Video Raiz",
+        resumo_executivo="Resumo.",
+        takeaways_principais=["Ponto 1"],
+        temas=["IA"],
+        videos_citados=[
+            VideoCitado(
+                titulo_ou_assunto="Video A",
+                canal_ou_orador="Discover AI",
+                url_ou_id="https://www.youtube.com/watch?v=vidAAA11111",
+                contexto="Contexto",
+            )
+        ],
+    )
+
+    caminho_nota = writer.salvar_video(dados_video, analise, data_leitura="2026-12-19")
+    conteudo = caminho_nota.read_text(encoding="utf-8")
+
+    assert "## 🎬 Vídeos Citados / Referenciados" in conteudo
+    assert "## 🕸️ Cadeia de Vídeos Citados" in conteudo
+    assert "- [[Video A]]\n  - [[Video A1]]" in conteudo
+
+
+def test_atualizar_cadeias_citacoes_no_cofre_e_idempotente_e_preserva_manual(tmp_path: Path):
+    from vault.videos import atualizar_cadeias_citacoes_no_cofre
+
+    videos_dir = tmp_path / "Videos"
+    videos_dir.mkdir(parents=True)
+    (videos_dir / "V3.md").write_text(
+        "---\ntipo: video\nvideos_citados: []\n---\n# V3\n",
+        encoding="utf-8",
+    )
+    (videos_dir / "V2.md").write_text(
+        '---\ntipo: video\nvideos_citados:\n  - "[[V3]]"\n---\n# V2\n',
+        encoding="utf-8",
+    )
+    nota_v1 = videos_dir / "V1.md"
+    nota_v1.write_text(
+        '---\ntipo: video\nvideos_citados:\n  - "[[V2]]"\n---\n'
+        "# V1\n\n---\n\n## 🎬 Vídeos Citados / Referenciados\n- **[[V2]]**\n\n"
+        "---\n\n## Notas Pessoais\nTexto meu.\n",
+        encoding="utf-8",
+    )
+
+    stats1 = atualizar_cadeias_citacoes_no_cofre(videos_dir, max_depth=2)
+    assert stats1 == {"analisadas": 2, "atualizadas": 1, "com_cadeia": 1}
+
+    texto1 = nota_v1.read_text(encoding="utf-8")
+    assert "## 🕸️ Cadeia de Vídeos Citados" in texto1
+    assert "- [[V2]]\n  - [[V3]]" in texto1
+    assert "## Notas Pessoais\nTexto meu." in texto1
+
+    # 2.ª execução é idempotente (0 alterações)
+    stats2 = atualizar_cadeias_citacoes_no_cofre(videos_dir, max_depth=2)
+    assert stats2 == {"analisadas": 2, "atualizadas": 0, "com_cadeia": 1}

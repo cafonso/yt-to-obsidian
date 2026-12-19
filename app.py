@@ -26,6 +26,7 @@ from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
 
 from servicos import (
+    atualizar_cadeias_citacoes,
     carregar_historico,
     processar_colecao,
     processar_um_video,
@@ -190,6 +191,31 @@ with st.sidebar:
         help="Verifica em paralelo se os URLs extraídos respondem antes de gravar a nota.",
     )
 
+    profundidade_citacoes = int(
+        st.number_input(
+            "Profundidade das citações",
+            min_value=1,
+            max_value=10,
+            value=config.PROFUNDIDADE_CITACOES_PADRAO,
+            step=1,
+            key="profundidade_citacoes_input",
+            help="Níveis exibidos na secção 'Cadeia de Vídeos Citados' (default: 2).",
+        )
+    )
+    if st.button(
+        "🕸️ Atualizar cadeias de citações",
+        width="stretch",
+        key="atualizar_cadeias_sidebar_btn",
+    ):
+        stats_cad = atualizar_cadeias_citacoes(
+            vault_path=vault_path,
+            max_depth=profundidade_citacoes,
+        )
+        st.success(
+            f"Cadeias atualizadas: {stats_cad['atualizadas']} alterada(s) "
+            f"({stats_cad['com_cadeia']}/{stats_cad['analisadas']} com nível ≥ 2)."
+        )
+
     st.divider()
 
     catalogo_zotero = _obter_catalogo_zotero_app()
@@ -295,6 +321,7 @@ with tab_processar:
                         data_leitura=data_leitura_iso,
                         modo_conferencia=modo_conferencia,
                         vault_path=vault_path,
+                        profundidade_citacoes=profundidade_citacoes,
                     )
 
                 with redirect_stdout(stream_logs):
@@ -490,6 +517,7 @@ with tab_colecoes:
                         modo_conferencia=modo_conferencia,
                         vault_path=vault_path,
                         data_leitura=data_leitura.isoformat(),
+                        profundidade_citacoes=profundidade_citacoes,
                     )
                 except QuotaExhaustedError:
                     status_col.error(

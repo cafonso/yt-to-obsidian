@@ -249,6 +249,7 @@ _SECCOES_GERADAS_PADRAO = {
     "👤 Pessoas Mencionadas",
     "📚 Livros, Artigos & Papers Citados",
     "🎬 Vídeos Citados / Referenciados",
+    "🕸️ Cadeia de Vídeos Citados",
     "🏢 Organizações & Entidades",
     "🏢 Organizações Citadas",
     "🧩 Artefactos (Modelos, Frameworks, Ferramentas, Hardware...)",
@@ -838,6 +839,7 @@ class ObsidianVaultWriter:
         prefixo_nota: Optional[str] = None,
         registar_diario: bool = True,
         caminho_destino_resumo: Optional[Path] = None,
+        profundidade_citacoes: Optional[int] = None,
     ) -> Path:
         if enriquecimentos_obras is None:
             enriquecimentos_obras = self._resolver_enriquecimentos_obras(
@@ -855,6 +857,7 @@ class ObsidianVaultWriter:
             prefixo_nota=prefixo_nota,
             registar_diario=registar_diario,
             caminho_destino_resumo=caminho_destino_resumo,
+            profundidade_citacoes=profundidade_citacoes,
         )
         
 

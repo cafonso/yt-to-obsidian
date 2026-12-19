@@ -25,6 +25,7 @@ from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExh
 from vault_writer import ObsidianVaultWriter
 from servicos import (
     NOME_HISTORICO as NOME_HISTORICO,
+    atualizar_cadeias_citacoes as atualizar_cadeias_citacoes,
     carregar_historico as carregar_historico,
     criar_cache_local as _criar_cache_local,
     gravar_historico as gravar_historico,
@@ -307,6 +308,7 @@ def menu_interativo(
         print("9. Atualizar notas de Pessoas com catálogo Calibre")
         print("10. Sincronizar obras (Calibre + Zotero)")
         print("11. Processar coleção / playlist (MOC e vídeos)")
+        print("12. Atualizar cadeia reticular de vídeos citados")
         print("0. Sair")
         print("=" * 50)
 
@@ -484,6 +486,25 @@ def menu_interativo(
                 )
             except Exception as exc:
                 print(f"❌ Erro ao processar a coleção: {exc}")
+        elif opcao == "12":
+            prof_raw = input(
+                f"\nProfundidade máxima da cadeia de citações (default: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
+            ).strip()
+            prof = (
+                int(prof_raw)
+                if prof_raw.isdigit()
+                else config.PROFUNDIDADE_CITACOES_PADRAO
+            )
+            stats_cad = atualizar_cadeias_citacoes(
+                vault_path=vault_path,
+                max_depth=prof,
+                writer=writer,
+            )
+            print(
+                f"✓ Notas analisadas: {stats_cad['analisadas']} | "
+                f"Com cadeia (nível ≥ 2): {stats_cad['com_cadeia']} | "
+                f"Atualizadas: {stats_cad['atualizadas']}"
+            )
         elif opcao == "0":
             print("\nAté breve!")
             break
@@ -620,6 +641,20 @@ def main() -> None:
         default=None,
         help="Limita o número de vídeos a processar nesta sessão (retoma nas seguintes)",
     )
+    parser.add_argument(
+        "--profundidade-citacoes",
+        type=int,
+        default=None,
+        help=(
+            "Profundidade máxima da secção reticular 'Cadeia de Vídeos Citados' "
+            f"(default: {config.PROFUNDIDADE_CITACOES_PADRAO})"
+        ),
+    )
+    parser.add_argument(
+        "--atualizar-cadeia-citacoes",
+        action="store_true",
+        help="Atualiza a secção 'Cadeia de Vídeos Citados' em todas as notas existentes do cofre",
+    )
     
     args = parser.parse_args()
 
@@ -652,6 +687,19 @@ def main() -> None:
             and not args.sincronizar_obras
         ):
             return
+
+    if args.atualizar_cadeia_citacoes:
+        stats_cad = atualizar_cadeias_citacoes(
+            vault_path=vault_path,
+            max_depth=args.profundidade_citacoes,
+            writer=writer,
+        )
+        print(
+            f"✓ Notas analisadas: {stats_cad['analisadas']} | "
+            f"Com cadeia (nível ≥ 2): {stats_cad['com_cadeia']} | "
+            f"Atualizadas: {stats_cad['atualizadas']}"
+        )
+        return
 
     if args.atualizar_pessoas_calibre:
         stats = writer.enriquecer_pessoas_existentes_calibre()
@@ -707,6 +755,7 @@ def main() -> None:
                     forcar=args.forcar,
                     modo_conferencia=modo_conf,
                     vault_path=str(vault_path),
+                    profundidade_citacoes=args.profundidade_citacoes,
                 )
                 return
             except QuotaExhaustedError as q:
@@ -723,6 +772,7 @@ def main() -> None:
                 forcar=args.forcar,
                 modo_conferencia=modo_conf,
                 vault_path=str(vault_path),
+                profundidade_citacoes=args.profundidade_citacoes,
             )
         except QuotaExhaustedError as q:
             _imprimir_quota_esgotada(q)

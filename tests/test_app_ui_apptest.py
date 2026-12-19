@@ -104,4 +104,29 @@ def test_apptest_aba_colecoes_chama_processar_colecao(monkeypatch, tmp_path: Pat
     assert capturado["codigo_pasta"] == "SO2026"
     assert capturado["prefixo_item"] == "Lição"
     assert capturado["processar_videos"] is False
+    assert capturado["profundidade_citacoes"] == 2
     assert any("MOC da coleção criado/atualizado em" in s.value for s in at.success)
+
+
+def test_apptest_sidebar_atualizar_cadeias_citacoes(monkeypatch, tmp_path: Path):
+    servicos_mod = _preparar_fakes_comuns(monkeypatch, tmp_path)
+    chamada: dict[str, object] = {}
+
+    def _fake_atualizar(vault_path=None, max_depth=None, writer=None):
+        chamada["vault_path"] = vault_path
+        chamada["max_depth"] = max_depth
+        return {"analisadas": 5, "com_cadeia": 2, "atualizadas": 2}
+
+    monkeypatch.setattr(servicos_mod, "atualizar_cadeias_citacoes", _fake_atualizar)
+
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+
+    at.sidebar.text_input[0].set_value(str(tmp_path))
+    at.number_input(key="profundidade_citacoes_input").set_value(3)
+    at.button(key="atualizar_cadeias_sidebar_btn").click().run()
+
+    assert not at.exception
+    assert chamada == {"vault_path": str(tmp_path), "max_depth": 3}
+    assert any("2 alterada(s)" in s.value for s in at.success)

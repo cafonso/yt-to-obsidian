@@ -162,3 +162,13 @@ ZOTERO_ATIVADO = (
     not in {"0", "false", "nao", "não"}
     and ZOTERO_DATA_DIR is not None
 )
+
+# ---------------------------------------------------------------------------
+# Cadeia reticular de vídeos citados (profundidade máxima na nota)
+# ---------------------------------------------------------------------------
+try:
+    PROFUNDIDADE_CITACOES_PADRAO = max(
+        0, int(os.environ.get("PROFUNDIDADE_CITACOES_PADRAO", "2"))
+    )
+except ValueError:
+    PROFUNDIDADE_CITACOES_PADRAO = 2

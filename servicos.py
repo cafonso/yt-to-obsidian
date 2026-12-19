@@ -20,6 +20,7 @@ from extrator import YouTubeExtractor, extrair_id_youtube
 from regras import deve_saltar
 from vault.colecoes import ColecoesWriter, construir_colecao_moc
 from vault.core import limpar_nome_ficheiro
+from vault.videos import atualizar_cadeias_citacoes_no_cofre
 from vault_writer import ObsidianVaultWriter
 from zotero_catalogo import CatalogoZotero
 
@@ -157,6 +158,7 @@ def processar_um_video(
     prefixo_nota: Optional[str] = None,
     registar_diario: bool = True,
     caminho_destino_resumo: Optional[Path] = None,
+    profundidade_citacoes: Optional[int] = None,
 ) -> bool:
     if not data_leitura:
         data_leitura = datetime.date.today().isoformat()
@@ -298,6 +300,8 @@ def processar_um_video(
         kwargs_salvar["registar_diario"] = registar_diario
         if caminho_destino_resumo is not None:
             kwargs_salvar["caminho_destino_resumo"] = caminho_destino_resumo
+        if profundidade_citacoes is not None:
+            kwargs_salvar["profundidade_citacoes"] = profundidade_citacoes
         caminho_nota = writer.salvar_video(
             dados_video,
             analise,
@@ -372,6 +376,7 @@ def processar_colecao(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
+    profundidade_citacoes: Optional[int] = None,
 ) -> Path:
     """Extrai uma playlist/coleção, gera/atualiza o MOC na subpasta própria e processa os vídeos."""
     hoje = data_leitura or datetime.date.today().isoformat()
@@ -475,6 +480,7 @@ def processar_colecao(
                 prefixo_nota=prefixo_nota,
                 registar_diario=False,
                 caminho_destino_resumo=caminho_moc,
+                profundidade_citacoes=profundidade_citacoes,
             )
 
             vid_id = item.video_id or extrair_id_youtube(item.url)
@@ -520,3 +526,25 @@ def processar_colecao(
 
     print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
     return caminho_moc
+
+
+def atualizar_cadeias_citacoes(
+    vault_path: Optional[str | Path] = None,
+    max_depth: Optional[int] = None,
+    writer: Optional[ObsidianVaultWriter] = None,
+) -> dict[str, int]:
+    """Atualiza a secção '## 🕸️ Cadeia de Vídeos Citados' nas notas existentes do cofre."""
+    destino_vault = Path(vault_path) if vault_path else (obter_vault_de_writer(writer) if writer else None)
+    if destino_vault is None:
+        raise ValueError("Nenhum cofre indicado para atualizar a cadeia de citações.")
+
+    pasta_videos = (
+        getattr(writer, "pasta_videos", None) if writer is not None else None
+    ) or (destino_vault / "Videos")
+    prof = max_depth if max_depth is not None else getattr(config, "PROFUNDIDADE_CITACOES_PADRAO", 2)
+    escrever_fn = getattr(writer, "_escrever_atomico", None) if writer is not None else None
+    return atualizar_cadeias_citacoes_no_cofre(
+        Path(pasta_videos),
+        max_depth=prof,
+        escrever_fn=escrever_fn,
+    )
