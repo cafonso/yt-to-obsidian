@@ -29,6 +29,7 @@ from servicos import (
     atualizar_cadeias_citacoes,
     carregar_historico,
     processar_colecao,
+    processar_fio_mesmo_canal,
     processar_um_video,
     resolver_caminho_historico as _resolver_caminho_historico,
     resolver_catalogo_zotero as _resolver_catalogo_zotero,
@@ -264,9 +265,27 @@ with tab_processar:
         placeholder="https://www.youtube.com/watch?v=...\nhttps://youtu.be/...",
     )
 
-    col_btn, _ = st.columns([1, 3])
+    col_btn, col_fio, col_fio_max = st.columns([1.2, 1.8, 1.0])
     with col_btn:
         iniciar = st.button("🚀 Iniciar Extração", type="primary", width='stretch')
+    with col_fio:
+        seguir_fio = st.checkbox(
+            "Seguir fio do mesmo canal (--seguir-fio)",
+            value=False,
+            key="seguir_fio_checkbox",
+            help="Segue automaticamente vídeos citados do mesmo canal até à profundidade da barra lateral.",
+        )
+    with col_fio_max:
+        max_videos_fio_raw = int(
+            st.number_input(
+                "Máx. vídeos no fio (0 = todos)",
+                min_value=0,
+                max_value=200,
+                value=5,
+                step=1,
+                key="max_videos_fio_input",
+            )
+        )
 
     if iniciar:
         linhas_raw = []
@@ -312,6 +331,20 @@ with tab_processar:
                 data_leitura_iso = data_leitura.isoformat()
 
                 def _correr_item(url_item: str, forcar_item: bool) -> bool:
+                    if seguir_fio:
+                        estado_fio = processar_fio_mesmo_canal(
+                            url_item,
+                            extrator,
+                            analyzer,
+                            writer,
+                            max_depth=profundidade_citacoes,
+                            max_videos=max_videos_fio_raw if max_videos_fio_raw > 0 else None,
+                            forcar=forcar_item,
+                            modo_conferencia=modo_conferencia,
+                            vault_path=vault_path,
+                            data_leitura=data_leitura_iso,
+                        )
+                        return bool(estado_fio and estado_fio.visited)
                     return processar_um_video(
                         url=url_item,
                         extrator=extrator,

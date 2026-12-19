@@ -30,6 +30,7 @@ from servicos import (
     criar_cache_local as _criar_cache_local,
     gravar_historico as gravar_historico,
     processar_colecao as processar_colecao,
+    processar_fio_mesmo_canal as processar_fio_mesmo_canal,
     processar_um_video as processar_um_video,
     resolver_biblioteca_calibre as _resolver_biblioteca_calibre,
     resolver_caminho_historico as _resolver_caminho_historico,
@@ -309,6 +310,7 @@ def menu_interativo(
         print("10. Sincronizar obras (Calibre + Zotero)")
         print("11. Processar coleção / playlist (MOC e vídeos)")
         print("12. Atualizar cadeia reticular de vídeos citados")
+        print("13. Seguir fio de citações do mesmo canal (retomável)")
         print("0. Sair")
         print("=" * 50)
 
@@ -505,6 +507,38 @@ def menu_interativo(
                 f"Com cadeia (nível ≥ 2): {stats_cad['com_cadeia']} | "
                 f"Atualizadas: {stats_cad['atualizadas']}"
             )
+        elif opcao == "13":
+            url_fio = input("\nCola o link do vídeo raiz do YouTube: ").strip()
+            if not url_fio or not extrair_id_youtube(url_fio):
+                print("⚠️ URL de vídeo YouTube inválido.")
+                continue
+            prof_raw = input(
+                f"Profundidade máxima (default: {config.PROFUNDIDADE_CITACOES_PADRAO}): "
+            ).strip()
+            prof_fio = (
+                int(prof_raw)
+                if prof_raw.isdigit()
+                else config.PROFUNDIDADE_CITACOES_PADRAO
+            )
+            max_raw = input("Máximo de novos vídeos nesta sessão (Enter para todos): ").strip()
+            max_fio = int(max_raw) if max_raw.isdigit() and int(max_raw) > 0 else None
+            try:
+                estado_fio = processar_fio_mesmo_canal(
+                    url_fio,
+                    extrator,
+                    analyzer,
+                    writer,
+                    max_depth=prof_fio,
+                    max_videos=max_fio,
+                    vault_path=vault_path,
+                )
+                print(
+                    f"✓ Fio concluído: {estado_fio.completed} | "
+                    f"Visitados: {len(estado_fio.visited)} | "
+                    f"Pendentes: {len(estado_fio.pending)}"
+                )
+            except Exception as exc:
+                print(f"❌ Erro ao seguir fio de citações: {exc}")
         elif opcao == "0":
             print("\nAté breve!")
             break
@@ -655,6 +689,14 @@ def main() -> None:
         action="store_true",
         help="Atualiza a secção 'Cadeia de Vídeos Citados' em todas as notas existentes do cofre",
     )
+    parser.add_argument(
+        "--seguir-fio",
+        action="store_true",
+        help=(
+            "Segue e processa automaticamente vídeos citados do mesmo canal até "
+            "--profundidade-citacoes (retomável; respeita --max-videos)"
+        ),
+    )
     
     args = parser.parse_args()
 
@@ -767,13 +809,31 @@ def main() -> None:
                 return
 
         try:
-            processar_um_video(
-                args.url, extrator, analyzer, writer,
-                forcar=args.forcar,
-                modo_conferencia=modo_conf,
-                vault_path=str(vault_path),
-                profundidade_citacoes=args.profundidade_citacoes,
-            )
+            if args.seguir_fio:
+                estado_fio = processar_fio_mesmo_canal(
+                    args.url,
+                    extrator,
+                    analyzer,
+                    writer,
+                    max_depth=args.profundidade_citacoes,
+                    max_videos=args.max_videos,
+                    forcar=args.forcar,
+                    modo_conferencia=modo_conf,
+                    vault_path=str(vault_path),
+                )
+                print(
+                    f"✓ Fio concluído: {estado_fio.completed} | "
+                    f"Visitados: {len(estado_fio.visited)} | "
+                    f"Pendentes: {len(estado_fio.pending)}"
+                )
+            else:
+                processar_um_video(
+                    args.url, extrator, analyzer, writer,
+                    forcar=args.forcar,
+                    modo_conferencia=modo_conf,
+                    vault_path=str(vault_path),
+                    profundidade_citacoes=args.profundidade_citacoes,
+                )
         except QuotaExhaustedError as q:
             _imprimir_quota_esgotada(q)
             raise SystemExit(1)

@@ -230,3 +230,71 @@ def test_travessia_retomavel_persiste_e_retoma_apos_falha(tmp_path):
         e.target_video_id == "v1" and e.reason == ThreadEdgeReason.REF_CIRCULAR
         for e in estado_final.edges
     )
+
+
+def test_processar_fio_mesmo_canal_respeita_canal_e_retoma(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import servicos as servicos_mod
+
+    vault = tmp_path / "Vault"
+    (vault / "Videos").mkdir(parents=True)
+
+    meta_por_id = {
+        "vidROOT0001": {
+            "canal_id": "ch_discover",
+            "descricao": "Veja https://www.youtube.com/watch?v=vidSAME0002 e https://youtu.be/vidOUTR0003",
+        },
+        "vidSAME0002": {
+            "canal_id": "ch_discover",
+            "descricao": "Continuação de https://www.youtube.com/watch?v=vidROOT0001",
+        },
+        "vidOUTR0003": {
+            "canal_id": "ch_outro",
+            "descricao": "",
+        },
+    }
+
+    class FakeExtractor:
+        def obter_metadados(self, url):
+            vid = url.split("v=")[-1]
+            return meta_por_id[vid]
+
+    processados: list[str] = []
+
+    def _fake_processar_um_video(url, *args, **kwargs):
+        processados.append(url.split("v=")[-1])
+        return True
+
+    monkeypatch.setattr(servicos_mod, "processar_um_video", _fake_processar_um_video)
+    writer = SimpleNamespace(vault_path=vault, pasta_videos=vault / "Videos")
+
+    # 1.ª execução com limite de 1 vídeo: processa raiz e deixa vidSAME0002 pendente
+    est1 = servicos_mod.processar_fio_mesmo_canal(
+        "https://www.youtube.com/watch?v=vidROOT0001",
+        FakeExtractor(),
+        SimpleNamespace(),
+        writer,
+        max_depth=2,
+        max_videos=1,
+        vault_path=vault,
+    )
+    assert processados == ["vidROOT0001"]
+    assert est1.completed is False
+    assert [t.video_id for t in est1.pending] == ["vidSAME0002"]
+
+    # 2.ª execução sem limite: retoma e processa apenas vidSAME0002 (ignora ch_outro)
+    est2 = servicos_mod.processar_fio_mesmo_canal(
+        "https://www.youtube.com/watch?v=vidROOT0001",
+        FakeExtractor(),
+        SimpleNamespace(),
+        writer,
+        max_depth=2,
+        vault_path=vault,
+    )
+    assert processados == ["vidROOT0001", "vidSAME0002"]
+    assert est2.completed is True
+    assert est2.pending == []
+    assert any(
+        e.target_video_id == "vidOUTR0003" and e.reason == ThreadEdgeReason.CANAL_DIFERENTE
+        for e in est2.edges
+    )

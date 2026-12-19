@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +18,12 @@ import config
 from analyzer import QuotaExhaustedError, VideoAnalyzer
 from cache_local import CacheLocalLLM
 from extrator import YouTubeExtractor, extrair_id_youtube
+from pkm_grouping_threads import (
+    JsonThreadStateStore,
+    ThreadNodeTask,
+    ThreadState,
+    run_resumable_thread,
+)
 from regras import deve_saltar
 from vault.colecoes import ColecoesWriter, construir_colecao_moc
 from vault.core import limpar_nome_ficheiro
@@ -548,3 +555,196 @@ def atualizar_cadeias_citacoes(
         max_depth=prof,
         escrever_fn=escrever_fn,
     )
+
+
+_PADRAO_URL_YT_TEXTO = re.compile(
+    r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s)\]>]*?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})"
+)
+_PADRAO_WIKILINK_TEXTO = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]")
+
+
+class _LimiteSessaoFio(Exception):
+    """Interrompe a travessia do fio mantendo o próximo nó pendente para retoma."""
+
+
+def _extrair_ids_citados_nota_ou_desc(
+    vid_id: str,
+    historico: dict,
+    stem_para_id: dict[str, str],
+    descricao: str = "",
+) -> list[str]:
+    encontrados: list[str] = []
+    vistos: set[str] = set()
+
+    def _adicionar(candidato: str) -> None:
+        if candidato and candidato != vid_id and candidato not in vistos:
+            encontrados.append(candidato)
+            vistos.add(candidato)
+
+    entrada = historico.get(vid_id)
+    nota_str = entrada.get("nota") if isinstance(entrada, dict) else None
+    if nota_str:
+        caminho_nota = Path(nota_str)
+        if caminho_nota.exists():
+            try:
+                texto = caminho_nota.read_text(encoding="utf-8")
+            except OSError:
+                texto = ""
+            if texto:
+                match_fm = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", texto)
+                if match_fm:
+                    for match_w in _PADRAO_WIKILINK_TEXTO.finditer(match_fm.group(1)):
+                        alvo_id = stem_para_id.get(match_w.group(1).strip())
+                        if alvo_id:
+                            _adicionar(alvo_id)
+                match_sec = re.search(
+                    r"(?m)^##\s+🎬\s+Vídeos Citados / Referenciados\s*\r?\n([\s\S]*?)(?=\r?\n---\s*\r?\n+##\s+|\r?\n##\s+|\Z)",
+                    texto,
+                )
+                if match_sec:
+                    for match_u in _PADRAO_URL_YT_TEXTO.finditer(match_sec.group(1)):
+                        _adicionar(match_u.group(1))
+                    for match_w in _PADRAO_WIKILINK_TEXTO.finditer(match_sec.group(1)):
+                        alvo_id = stem_para_id.get(match_w.group(1).strip())
+                        if alvo_id:
+                            _adicionar(alvo_id)
+
+    if descricao:
+        for match_u in _PADRAO_URL_YT_TEXTO.finditer(descricao):
+            _adicionar(match_u.group(1))
+
+    return encontrados
+
+
+def processar_fio_mesmo_canal(
+    url: str,
+    extrator: YouTubeExtractor,
+    analyzer: VideoAnalyzer,
+    writer: ObsidianVaultWriter,
+    *,
+    max_depth: Optional[int] = None,
+    max_videos: Optional[int] = None,
+    forcar: bool = False,
+    modo_conferencia: Optional[str] = None,
+    vault_path: Optional[str | Path] = None,
+    data_leitura: Optional[str] = None,
+) -> ThreadState:
+    """Segue e processa automaticamente vídeos citados do mesmo canal (retomável).
+
+    Usa `pkm_grouping_threads.run_resumable_thread` com estado em `<vault>/.fios_meada/`
+    e atualiza a secção reticular `## 🕸️ Cadeia de Vídeos Citados` no fim.
+    """
+    root_video_id = extrair_id_youtube(url)
+    if not root_video_id:
+        raise ValueError(f"URL de vídeo YouTube inválido para fio de citações: {url!r}")
+
+    prof_max = (
+        max_depth
+        if max_depth is not None
+        else getattr(config, "PROFUNDIDADE_CITACOES_PADRAO", 2)
+    )
+    caminho_cofre = Path(vault_path) if vault_path else obter_vault_de_writer(writer)
+    caminho_historico = resolver_caminho_historico(caminho_cofre)
+    pasta_estado = (caminho_cofre / ".fios_meada") if caminho_cofre else Path(".fios_meada")
+    store = JsonThreadStateStore(pasta_estado)
+    thread_id = f"fio_{root_video_id}"
+
+    cache_canais: dict[str, Optional[str]] = {}
+    cache_desc: dict[str, str] = {}
+
+    def _carregar_meta(vid_id: str) -> tuple[Optional[str], str]:
+        if vid_id in cache_canais:
+            return cache_canais[vid_id], cache_desc.get(vid_id, "")
+        url_vid = f"https://www.youtube.com/watch?v={vid_id}"
+        try:
+            meta = extrator.obter_metadados(url_vid)
+        except Exception as exc:
+            logger.warning("Não foi possível obter metadados de '%s': %s", vid_id, exc)
+            cache_canais[vid_id] = None
+            cache_desc[vid_id] = ""
+            return None, ""
+        canal_id = (meta.get("canal_id") or meta.get("canal") or "").strip() or None
+        desc = meta.get("descricao") or ""
+        cache_canais[vid_id] = canal_id
+        cache_desc[vid_id] = desc
+        return canal_id, desc
+
+    root_channel_id, _ = _carregar_meta(root_video_id)
+    if not root_channel_id:
+        raise ValueError(f"Não foi possível determinar o canal de origem de {url!r}")
+
+    def _get_channel_id(vid_id: str) -> Optional[str]:
+        hist = carregar_historico(caminho_historico)
+        entrada = hist.get(vid_id)
+        if isinstance(entrada, dict) and entrada.get("canal_id"):
+            return str(entrada["canal_id"]).strip() or None
+        canal_id, _ = _carregar_meta(vid_id)
+        return canal_id
+
+    def _extract_cited_ids(vid_id: str) -> list[str]:
+        hist = carregar_historico(caminho_historico)
+        stem_para_id = {
+            Path(info["nota"]).stem: vid
+            for vid, info in hist.items()
+            if isinstance(info, dict) and info.get("nota")
+        }
+        _, desc = _carregar_meta(vid_id)
+        return _extrair_ids_citados_nota_ou_desc(vid_id, hist, stem_para_id, descricao=desc)
+
+    processados_sessao = 0
+    limite = max_videos if (max_videos is None or max_videos > 0) else 0
+
+    def _process_node(tarefa: ThreadNodeTask) -> None:
+        nonlocal processados_sessao
+        if limite is not None and processados_sessao >= limite:
+            print(
+                f"⏸️ Limite da sessão atingido no fio ({limite} vídeo(s)). "
+                "Corre novamente para retomar."
+            )
+            raise _LimiteSessaoFio()
+
+        url_no = f"https://www.youtube.com/watch?v={tarefa.video_id}"
+        print(
+            f"\n🕸️ [Fio camada {tarefa.depth}/{prof_max}] A verificar: {url_no}"
+        )
+        fez = processar_um_video(
+            url_no,
+            extrator,
+            analyzer,
+            writer,
+            forcar=forcar and tarefa.depth == 0,
+            data_leitura=data_leitura,
+            modo_conferencia=modo_conferencia,
+            vault_path=str(caminho_cofre) if caminho_cofre else None,
+            profundidade_citacoes=prof_max,
+        )
+        if fez:
+            processados_sessao += 1
+
+    try:
+        estado_final = run_resumable_thread(
+            store=store,
+            thread_id=thread_id,
+            root_video_id=root_video_id,
+            root_channel_id=root_channel_id,
+            max_depth=prof_max,
+            get_channel_id=_get_channel_id,
+            extract_cited_ids=_extract_cited_ids,
+            process_node=_process_node,
+            save_every_node=True,
+        )
+    except _LimiteSessaoFio:
+        estado_final = store.load(thread_id)
+    finally:
+        if caminho_cofre is not None and prof_max >= 2:
+            stats_cad = atualizar_cadeias_citacoes(
+                vault_path=caminho_cofre,
+                max_depth=prof_max,
+                writer=writer,
+            )
+            print(
+                f"    🕸️ Cadeias reticulares atualizadas: {stats_cad['atualizadas']} "
+                f"nota(s) alterada(s) ({stats_cad['com_cadeia']} com nível ≥ 2)."
+            )
+
+    return estado_final
