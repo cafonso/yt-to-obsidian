@@ -128,6 +128,9 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # LIMIAR_VIDEO_LONGO=2700       # segundos (45 min)
 # DURACAO_CHUNK=1800            # segundos (30 min)
 
+# --- Cadeia reticular de vídeos citados (opcional) ---
+# PROFUNDIDADE_CITACOES_PADRAO=2
+
 # --- Retry/backoff nas chamadas ao Gemini (opcional) ---
 # GEMINI_MAX_TENTATIVAS=5
 # GEMINI_BACKOFF_BASE=5.0
@@ -335,7 +338,23 @@ Opções úteis:
 
 ---
 
-### 7. Cache LLM e validação de links (depuração e rapidez)
+### 7. Cadeia reticular de vídeos citados e fios de meada (mesmo canal)
+
+Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*), cada nota pode incluir automaticamente a secção **`## 🕸️ Cadeia de Vídeos Citados`** em árvore (`A -> A1, A2`, `B -> B1`) até à profundidade indicada (default: `2`, configurável via `PROFUNDIDADE_CITACOES_PADRAO` ou `--profundidade-citacoes N`).
+
+- **Atualizar a cadeia reticular em notas já existentes no cofre** (sem gastar quota LLM):
+  ```bash
+  uv run python main.py --atualizar-cadeia-citacoes --profundidade-citacoes 3
+  ```
+- **Seguir e processar automaticamente vídeos citados do mesmo canal** (retomável; guarda o estado em `<vault>/.fios_meada/` e atualiza as cadeias reticulares no fim):
+  ```bash
+  uv run python main.py "https://www.youtube.com/watch?v=..." --seguir-fio --profundidade-citacoes 2 --max-videos 5
+  ```
+- No menu interativo, estas operações estão disponíveis nas opções **12** (atualizar cadeias) e **13** (seguir fio do mesmo canal).
+
+---
+
+### 8. Cache LLM e validação de links (depuração e rapidez)
 
 - `--sem-cache`: ignora a cache local (`.cache_llm/`) e força novas chamadas ao LLM.
 - `--so-cache`: corre apenas a partir da cache local (útil para testar alterações na escrita de notas Markdown sem gastar quota).
@@ -344,14 +363,14 @@ Opções úteis:
 
 ---
 
-### 8. Interface Web (Streamlit)
+### 9. Interface Web (Streamlit)
 
 ```bash
 uv run streamlit run app.py
 ```
 
-Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o modo de processamento (`Automático`, `--split` ou `--unico`), `--forcar` e validação de links. A área principal está organizada em 5 abas:
-1. **▶️ Processar Vídeos:** colar um ou vários URLs individuais com barra de progresso e logs em tempo real.
+Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o modo de processamento (`Automático`, `--split` ou `--unico`), `--forcar`, validação de links, a **profundidade das citações** e o botão **🕸️ Atualizar cadeias de citações**. A área principal está organizada em 5 abas:
+1. **▶️ Processar Vídeos:** colar um ou vários URLs individuais (com opção de **Seguir fio do mesmo canal**) e logs em tempo real.
 2. **📚 Coleções / Playlists:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental com todas as opções acima.
 3. **📖 Sincronizar Obras:** executar a reconciliação com Calibre/Zotero (com modo `dry-run` e tabela de fichas alteradas/criadas).
 4. **🔍 Revisão de Canonicalização:** consultar `.canonicalizacao/revisao.md` para confirmar pares de entidades ambíguos.
@@ -400,6 +419,7 @@ Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o mod
     ├── test_actualizacao_fichas_obra.py
     ├── test_app.py
     ├── test_app_ui.py
+    ├── test_app_ui_apptest.py
     ├── test_cache_llm.py
     ├── test_calibre_catalogo_fallback.py
     ├── test_cofre.py
