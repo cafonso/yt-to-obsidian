@@ -6,7 +6,12 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+import config
 from analyzer import _desduplicar_videos_citados
+from vault.videos import (
+    construir_grafo_citacoes_cofre,
+    renderizar_arvore_videos_citados,
+)
 from models import AgendaScout, PalestraAnalise, SessaoScout
 from vault.core import (
     _escapar_yaml_str,
@@ -200,6 +205,17 @@ class ConferenciasWriter:
 
         if bloco_videos_citados:
             nota += bloco_videos_citados
+            max_depth = getattr(config, "PROFUNDIDADE_CITACOES_PADRAO", 2)
+            if videos_citados_links and max_depth >= 2:
+                grafo_citacoes = construir_grafo_citacoes_cofre(self.core.pasta_videos)
+                bloco_cadeia = renderizar_arvore_videos_citados(
+                    caminho_palestra.stem,
+                    videos_citados_links,
+                    grafo_citacoes,
+                    max_depth=max_depth,
+                )
+                if bloco_cadeia:
+                    nota += bloco_cadeia
 
         if conteudo_existente is not None:
             from vault.core import _extrair_seccoes_manuais

@@ -539,6 +539,61 @@ def test_moc_preserva_texto_manual_e_limpa_duplicados_ou_marcadores(tmp_path: Pa
     assert "Link: https://www.youtube.com/watch?v=vid_01" in resultado
 
 
+def test_moc_nao_confunde_cabecalhos_na_descricao_com_seccoes_manuais(tmp_path: Path):
+    from vault.core import ObsidianVaultWriter
+
+    vault = tmp_path / "Vault"
+    (vault / "Videos").mkdir(parents=True)
+    writer = ObsidianVaultWriter(str(vault), validar_links=False)
+    colecoes_writer = ColecoesWriter(writer)
+
+    colecao = construir_colecao_moc(
+        _dados_playlist_ficticios(total=1),
+        tipo_colecao="playlist",
+        codigo_pasta="EdgeCase",
+    )
+    colecao.itens[0].estado = "processado"
+    colecao.itens[0].stem_nota = "01 - Aula 1"
+
+    pasta = colecoes_writer.obter_pasta_colecao(colecao)
+    caminho_moc = pasta / "EdgeCase.md"
+    caminho_moc.write_text(
+        "---\n"
+        "tipo: colecao_moc\n"
+        'data_primeira_leitura: "2026-12-01"\n'
+        "---\n"
+        "# 📚 Curso Teste Python\n\n"
+        "## 🎯 Sequência Principal\n\n"
+        "| 01 | `10m` | ✅ | [[01 - Aula 1]] |\n\n"
+        "---\n\n"
+        "## Notas Reais\n\n"
+        "Texto meu.\n\n"
+        "---\n\n"
+        "## 🗂️ Resumos dos Vídeos\n\n"
+        "===========================\n"
+        "# [[01 - Aula 1]]\n"
+        "=== METADADOS DO VÍDEO ===\n"
+        "Título: Aula 1\n"
+        "Link: https://www.youtube.com/watch?v=vid_01\n\n"
+        "--- Descrição ---\n"
+        "## Links citados na descrição\n"
+        "https://exemplo.com\n"
+        "===========================\n"
+        "Outro texto da mesma descrição.\n",
+        encoding="utf-8",
+    )
+
+    colecoes_writer.salvar_ou_atualizar_moc(colecao, data_leitura="2026-12-19", registar_diario=False)
+    resultado = caminho_moc.read_text(encoding="utf-8")
+
+    # A secção manual legítima é preservada uma única vez
+    assert resultado.count("## Notas Reais") == 1
+    assert "Texto meu." in resultado
+    # O `## Links citados na descrição` NÃO deve aparecer duplicado como secção manual
+    assert resultado.count("## Links citados na descrição") == 1
+    assert resultado.count("## 🗂️ Resumos dos Vídeos") == 1
+
+
 def test_escrever_atomico_faz_retry_e_fallback_em_permission_error(tmp_path: Path, monkeypatch):
     from vault.core import ObsidianVaultWriter
 
