@@ -31,6 +31,68 @@ class YouTubeExtractor:
     def __init__(self, idiomas_preferenciais: Optional[List[str]] = None):
         self.idiomas = idiomas_preferenciais or ['pt', 'pt-PT', 'pt-BR', 'en', 'en-US', 'es']
         
+    def extrair_playlist(self, url: str) -> Dict[str, Any]:
+        """Extrai metadados e a lista ordenada de itens de uma playlist/coleção via yt-dlp."""
+        opcoes = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "noprogress": True,
+            "socket_timeout": 15,
+            "logger": None,
+            "progress_hooks": [],
+        }
+        if os.path.exists("cookies.txt"):
+            opcoes["cookiefile"] = "cookies.txt"
+
+        with yt_dlp.YoutubeDL(opcoes) as ydl:
+            info = ydl.extract_info(url, download=False)
+
+        if not isinstance(info, dict):
+            info = {}
+
+        entradas_brutas = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+        itens: List[Dict[str, Any]] = []
+
+        for idx, entrada in enumerate(entradas_brutas, start=1):
+            vid = entrada.get("id") or extrair_id_youtube(entrada.get("url") or "")
+            url_item = entrada.get("webpage_url") or entrada.get("url")
+            if not url_item and vid:
+                url_item = f"https://www.youtube.com/watch?v={vid}"
+
+            data_raw = entrada.get("upload_date")
+            data_fmt = (
+                f"{data_raw[:4]}-{data_raw[4:6]}-{data_raw[6:8]}"
+                if isinstance(data_raw, str) and len(data_raw) == 8
+                else data_raw
+            )
+
+            itens.append(
+                {
+                    "ordem": idx,
+                    "video_id": vid,
+                    "titulo": entrada.get("title") or f"Vídeo {idx}",
+                    "url": url_item,
+                    "duracao_segundos": entrada.get("duration"),
+                    "data_publicacao": data_fmt,
+                }
+            )
+
+        canal = info.get("uploader") or info.get("channel") or info.get("playlist_uploader")
+        canal_url = info.get("uploader_url") or info.get("channel_url")
+
+        return {
+            "colecao_id": info.get("id") or url,
+            "titulo": info.get("title") or "Coleção sem título",
+            "canal": canal,
+            "canal_url": canal_url,
+            "url_colecao": info.get("webpage_url") or url,
+            "descricao": info.get("description") or "",
+            "itens": itens,
+        }
+    
+    
     def validar_url_youtube(self, url: str) -> bool:
        """Valida se uma string é um URL do YouTube estruturalmente válido."""
        if not url or not isinstance(url, str):
@@ -72,6 +134,31 @@ class YouTubeExtractor:
 
             if not isinstance(info, dict):
                 info = {}
+
+            # Se o vídeo for originalmente em português, o yt-dlp (com hl=en por omissão)
+            # pode receber título auto-traduzido para inglês pelo YouTube; reobtém com lang=pt.
+            idioma_original = str(info.get("language") or "").strip().lower()
+            if idioma_original.startswith("pt"):
+                try:
+                    opcoes_pt = {
+                        **opcoes,
+                        "extractor_args": {"youtube": {"lang": ["pt"]}},
+                    }
+                    with yt_dlp.YoutubeDL(opcoes_pt) as ydl_pt:
+                        info_pt = ydl_pt.extract_info(url, download=False)
+                    if isinstance(info_pt, dict):
+                        if info_pt.get("entries"):
+                            video_id_pt = extrair_id_youtube(url)
+                            entradas_pt = [e for e in info_pt["entries"] if isinstance(e, dict)]
+                            alvo_pt = next((e for e in entradas_pt if video_id_pt and e.get("id") == video_id_pt), None)
+                            if alvo_pt is None and entradas_pt:
+                                alvo_pt = entradas_pt[0]
+                            if alvo_pt is not None:
+                                info_pt = {**info_pt, **alvo_pt}
+                        if info_pt.get("title"):
+                            info["title"] = info_pt["title"]
+                except Exception:
+                    pass
 
             data_upload = info.get('upload_date')  # Formato YYYYMMDD
             if data_upload and len(data_upload) == 8:

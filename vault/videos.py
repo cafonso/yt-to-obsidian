@@ -124,17 +124,27 @@ class VideosWriter:
         analise: AnaliseVideo,
         data_leitura: str | None = None,
         enriquecimentos_obras: Optional[Dict[str, Any]] = None,
+        pasta_destino: Optional[Path] = None,
+        nome_nota: Optional[str] = None,
+        prefixo_nota: Optional[str] = None,
+        registar_diario: bool = True,
+        caminho_destino_resumo: Optional[Path] = None,
     ) -> Path:
         """Cria a nota principal do vídeo e dispara a criação/atualização de todas as entidades conectadas."""
         if not data_leitura:
             data_leitura = datetime.date.today().isoformat()
 
-        nome_base = limpar_nome_ficheiro(analise.titulo_sugerido or dados_video.get("titulo", "Video"))
-        #nome_ficheiro = f"{nome_base}.md"
+        titulo_nota = nome_nota or analise.titulo_sugerido or dados_video.get("titulo", "Video")
+        if prefixo_nota and not nome_nota:
+            nome_base = limpar_nome_ficheiro(f"{prefixo_nota}{titulo_nota}")
+        else:
+            nome_base = limpar_nome_ficheiro(titulo_nota)
         url_video = (dados_video.get("url") or "").strip()
         vid_id = extrair_id_youtube(url_video) if url_video else None
+
+        pasta_base_video = Path(pasta_destino) if pasta_destino is not None else self.core.pasta_videos
         caminho_video = _resolver_caminho_nota_video(
-            self.core.pasta_videos,
+            pasta_base_video,
             nome_base=nome_base,
             url_atual=url_video,
             video_id=vid_id,
@@ -305,7 +315,32 @@ class VideosWriter:
                 nota = nota.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(seccoes_manuais) + "\n"
 
         self.core._escrever_atomico(caminho_video, nota)
-        self.core.atualizar_nota_diaria(dados_video, video_wikilink, analise, data_leitura_final)
+        
+        logger.info(
+            "DIAG salvar_video | vid_id=%s | registar_diario=%s | caminho_destino_resumo=%s | data_leitura=%s",
+            vid_id,
+            registar_diario,
+            caminho_destino_resumo,
+            data_leitura_final,
+        )
+        if caminho_destino_resumo is not None:
+            # Reaproveita o mesmo bloco de metadados do diário, mas grava no MOC do grupo
+            self.core.atualizar_nota_diaria(
+               dados_video,
+               video_wikilink,
+               analise,
+               data_leitura_final,
+               caminho_destino=caminho_destino_resumo,
+               marcador_id=vid_id,
+            )
+        elif registar_diario:
+            self.core.atualizar_nota_diaria(
+                dados_video,
+                video_wikilink,
+                analise,
+                data_leitura_final,
+            )
+        
 
         self.core._persistir_entidades_relacionadas(
             nota_wikilink=video_wikilink,

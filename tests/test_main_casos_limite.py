@@ -160,4 +160,5 @@ def test_processar_um_video_scout_nao_conferencia_segue_pipeline_normal(tmp_path
         extrator.extrair_tudo.return_value,
         analise_esperada,
         "2026-11-23",
+        registar_diario=True,
     )

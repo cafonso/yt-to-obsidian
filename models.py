@@ -177,3 +177,43 @@ class EstadoPipeline(BaseModel):
 
     # ISO 8601 UTC da última execução (sucesso ou falha)
     timestamp_ultima_execucao: Optional[str] = None
+
+
+TipoColecao = Literal["playlist", "disciplina", "serie"]
+EstadoItemColecao = Literal["pendente", "processado", "ignorado", "erro"]
+
+
+class ItemColecao(BaseModel):
+    ordem: int = Field(description="Número sequencial do item na coleção (1, 2, ...).")
+    video_id: str = Field(description="ID do vídeo no YouTube.")
+    titulo: str = Field(description="Temática ou título do vídeo/aula (sem repetir o nome do grupo).")
+    url: str = Field(description="URL do vídeo.")
+    stem_nota: Optional[str] = Field(
+        default=None,
+        description="Nome do ficheiro da nota individual (sem .md), ex.: 'Lição 01 - ...'.",
+    )
+    duracao_segundos: Optional[int] = Field(default=None)
+    data_publicacao: Optional[str] = Field(default=None)
+    e_bonus: bool = Field(default=False, description="True se for vídeo bónus ou complementar.")
+    rotulo_bonus: Optional[str] = Field(default=None, description="Rótulo opcional (ex.: 'Bónus', 'Extra').")
+    estado: EstadoItemColecao = Field(default="pendente")
+
+
+class ColecaoMOC(BaseModel):
+    colecao_id: str = Field(description="Identificador estável (ID da playlist ou slug).")
+    tipo_colecao: TipoColecao = Field(description="'playlist', 'disciplina' ou 'serie'.")
+    nome: str = Field(description="Nome completo/legível da disciplina, série ou playlist.")
+    codigo_pasta: Optional[str] = Field(
+        default=None,
+        description="Código ou abreviatura usado na pasta e no ficheiro MOC (ex.: 'CSNNN').",
+    )
+    prefixo_item: Optional[str] = Field(
+        default=None,
+        description="Prefixo opcional de ordenação no nome do ficheiro/rótulo (ex.: 'Lição').",
+    )
+    canal_ou_origem: Optional[str] = Field(default=None)
+    canal_url: Optional[str] = Field(default=None)
+    url_colecao: Optional[str] = Field(default=None)
+    descricao: Optional[str] = Field(default=None)
+    itens: List[ItemColecao] = Field(default_factory=list)
+    tags_extra: List[str] = Field(default_factory=list)

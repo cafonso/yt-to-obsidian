@@ -6,6 +6,7 @@ import datetime
 import argparse
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qs, urlparse
 
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
@@ -18,6 +19,10 @@ from vault.actualizar_fichas_obras import (
     executar_sincronizacao_obras_padrao,
     formatar_resumo_sincronizacao_obras,
 )
+
+from vault.colecoes import ColecoesWriter, construir_colecao_moc
+from vault.core import limpar_nome_ficheiro
+
 from zotero_catalogo import CatalogoZotero
 
 
@@ -176,6 +181,11 @@ def processar_um_video(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     forcar_direto: bool = False,
+    pasta_destino: Optional[Path] = None,
+    nome_nota: Optional[str] = None,
+    prefixo_nota: Optional[str] = None,
+    registar_diario: bool = True,
+    caminho_destino_resumo: Optional[Path] = None,
 ) -> bool:
     if not data_leitura:
         data_leitura = datetime.date.today().isoformat()
@@ -313,7 +323,22 @@ def processar_um_video(
             print(f"    ✓ Sessões/Capítulos: {len(analise.capitulos)}")
 
         print("3/3 📁 A gerar teia de notas no Obsidian Vault...")
-        caminho_nota = writer.salvar_video(dados_video, analise, data_leitura)
+        kwargs_salvar = {}
+        if pasta_destino is not None:
+            kwargs_salvar["pasta_destino"] = pasta_destino
+        if nome_nota is not None:
+            kwargs_salvar["nome_nota"] = nome_nota
+        if prefixo_nota is not None:
+            kwargs_salvar["prefixo_nota"] = prefixo_nota
+        kwargs_salvar["registar_diario"] = registar_diario
+        if caminho_destino_resumo is not None:
+            kwargs_salvar["caminho_destino_resumo"] = caminho_destino_resumo
+        caminho_nota = writer.salvar_video(
+            dados_video,
+            analise,
+            data_leitura,
+            **kwargs_salvar,
+        )
         print(f"    ✓ Nota do vídeo criada em: {caminho_nota}")
 
         analyzer.estado_pipeline.guardar(
@@ -721,6 +746,205 @@ def menu_interativo(
             print("Opção inválida.")
 
 
+
+
+def processar_colecao(
+    url: str,
+    extrator: YouTubeExtractor,
+    analyzer: VideoAnalyzer,
+    writer: ObsidianVaultWriter,
+    *,
+    tipo_colecao: str = "playlist",
+    nome_colecao: Optional[str] = None,
+    codigo_pasta: Optional[str] = None,
+    prefixo_item: Optional[str] = None,
+    bonus_ultimos: int = 0,
+    rotulo_bonus: str = "Bónus",
+    tags_extra: Optional[list[str]] = None,
+    processar_videos: bool = False,
+    saltar_bonus: bool = False,
+    max_videos: Optional[int] = None,
+    forcar: bool = False,
+    modo_conferencia: Optional[str] = None,
+    vault_path: Optional[str | Path] = None,
+    data_leitura: Optional[str] = None,
+) -> Path:
+    """Extrai uma playlist/coleção, gera/atualiza o MOC na subpasta própria e processa os vídeos."""
+    hoje = data_leitura or datetime.date.today().isoformat()
+    print(f"\n📚 A extrair coleção/playlist do YouTube: {url}")
+    dados_playlist = extrator.extrair_playlist(url)
+    colecao = construir_colecao_moc(
+        dados_playlist,
+        tipo_colecao=tipo_colecao,
+        nome=nome_colecao,
+        codigo_pasta=codigo_pasta,
+        prefixo_item=prefixo_item,
+        bonus_ultimos=bonus_ultimos,
+        rotulo_bonus=rotulo_bonus,
+        tags_extra=tags_extra,
+    )
+
+    colecoes_writer = ColecoesWriter(writer)
+    pasta_colecao = colecoes_writer.obter_pasta_colecao(colecao)
+    caminho_moc_alvo = pasta_colecao / f"{colecoes_writer.nome_base_moc(colecao)}.md"
+    ja_existia_moc = caminho_moc_alvo.exists()
+
+    caminho_cofre = Path(vault_path) if vault_path else _obter_vault_de_writer(writer)
+    caminho_historico = _resolver_caminho_historico(caminho_cofre)
+    historico_inicial = carregar_historico(caminho_historico)
+
+    if not forcar:
+        for item in colecao.itens:
+            vid_id = item.video_id or (extrair_id_youtube(item.url) if item.url else None)
+            if not vid_id or vid_id not in historico_inicial:
+                continue
+            entrada_hist = historico_inicial[vid_id]
+            nota_hist = entrada_hist.get("nota") if isinstance(entrada_hist, dict) else None
+            caminho_hist = Path(nota_hist) if nota_hist else None
+            item.estado = "processado"
+            if caminho_hist:
+                item.stem_nota = caminho_hist.stem
+                if caminho_hist.exists():
+                    colecoes_writer.vincular_nota_individual(caminho_hist, colecao, item)
+
+    if not processar_videos:
+        caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+            colecao,
+            data_leitura=hoje,
+            registar_diario=True,
+        )
+        print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
+        return caminho_moc
+
+    caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+        colecao,
+        data_leitura=hoje,
+        registar_diario=False,
+    )
+
+    limite = max_videos if (max_videos is None or max_videos > 0) else 0
+    processados_sessao = 0
+
+    try:
+        for item in colecao.itens:
+            if limite is not None and processados_sessao >= limite:
+                print(f"⏸️ Limite da sessão atingido ({limite} vídeo(s)). Corre novamente para retomar.")
+                break
+            if saltar_bonus and getattr(item, "e_bonus", False):
+                print(f"⏭️ A saltar bónus: {item.titulo}")
+                if item.estado == "pendente":
+                    item.estado = "ignorado"
+                    caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+                        colecao,
+                        data_leitura=hoje,
+                        registar_diario=False,
+                    )
+                continue
+            if not getattr(item, "url", None):
+                item.estado = "erro"
+                caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+                    colecao,
+                    data_leitura=hoje,
+                    registar_diario=False,
+                )
+                continue
+            if item.estado == "processado" and not forcar:
+                print(f"⏭️ Já processado anteriormente: {item.titulo}")
+                continue
+
+            stem_item = colecoes_writer.formatar_stem_item(colecao, item)
+            if colecao.prefixo_item:
+                prefixo_nota = f"{limpar_nome_ficheiro(colecao.prefixo_item)} {item.ordem:02d} - "
+            else:
+                prefixo_nota = f"{item.ordem:02d} - "
+
+            fez = processar_um_video(
+                item.url,
+                extrator,
+                analyzer,
+                writer,
+                forcar=forcar,
+                data_leitura=hoje,
+                modo_conferencia=modo_conferencia,
+                vault_path=str(caminho_cofre) if caminho_cofre else None,
+                pasta_destino=pasta_colecao,
+                prefixo_nota=prefixo_nota,
+                registar_diario=False,
+                caminho_destino_resumo=caminho_moc,
+            )
+
+            vid_id = item.video_id or extrair_id_youtube(item.url)
+            hist_atual = carregar_historico(caminho_historico)
+            entrada_atual = hist_atual.get(vid_id) if vid_id else None
+            nota_str = entrada_atual.get("nota") if isinstance(entrada_atual, dict) else None
+            titulo_hist = entrada_atual.get("titulo") if isinstance(entrada_atual, dict) else None
+
+            if fez:
+                processados_sessao += 1
+                item.estado = "processado"
+                if titulo_hist:
+                    item.titulo = titulo_hist
+                caminho_nota = Path(nota_str) if nota_str else (pasta_colecao / f"{stem_item}.md")
+                if caminho_nota.exists():
+                    item.stem_nota = caminho_nota.stem
+                    colecoes_writer.vincular_nota_individual(caminho_nota, colecao, item)
+                else:
+                    item.stem_nota = stem_item
+            elif vid_id and vid_id in hist_atual:
+                item.estado = "processado"
+                if nota_str:
+                    caminho_nota = Path(nota_str)
+                    item.stem_nota = caminho_nota.stem
+                    if caminho_nota.exists():
+                        colecoes_writer.vincular_nota_individual(caminho_nota, colecao, item)
+            else:
+                item.estado = "erro"
+
+            caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+                colecao,
+                data_leitura=hoje,
+                registar_diario=False,
+            )
+        logger.info(
+            f"DIAG colecao_fim | itens={len(colecao.itens)} | "
+            f"processados_sessao={processados_sessao} | "
+            f"pasta={pasta_colecao} | moc={caminho_moc} | ja_existia={ja_existia_moc}"
+        )
+    finally:
+        modo_diario = "continuacao" if ja_existia_moc else "início"
+        caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
+            colecao,
+            data_leitura=hoje,
+            modo_diario=modo_diario,
+            registar_diario=True,
+        )
+
+    print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
+    return caminho_moc
+
+
+def _url_tem_playlist(url: str) -> bool:
+    """Deteta se o URL contém referência a uma playlist/coleção do YouTube."""
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+
+    caminho = (parsed.path or "").lower()
+    if "/playlist" in caminho:
+        return True
+
+    qs = parse_qs(parsed.query or "")
+    valores_list = [v.strip() for v in qs.get("list", []) if v and v.strip()]
+    if not valores_list:
+        return False
+
+    # Ignora playlists especiais do sistema do YouTube se quiseres só coleções utilizador
+    especiais_ignoradas = {"LL", "WL"}
+    return any(v not in especiais_ignoradas for v in valores_list)
+
 def main() -> None:
     global logger
     parser = argparse.ArgumentParser(description="Extrai conhecimento de vídeos do YouTube diretamente para o Obsidian.")
@@ -770,6 +994,7 @@ def main() -> None:
         default=None,
         help="Caminho do ficheiro JSON de estado da sincronização de obras",
     )
+    
     parser.add_argument(
         "--verbose",
         action="store_true",
@@ -787,6 +1012,67 @@ def main() -> None:
         default=True,
         help="Validar links externos ativos antes de gravar a nota (default: sim)",
     )
+    parser.add_argument(
+        "--no-playlist",
+        action="store_true",
+        help="Processa apenas o vídeo indicado mesmo que o URL contenha uma playlist",
+    )
+    
+    parser.add_argument(
+        "--tipo-colecao",
+        choices=["playlist", "disciplina", "serie"],
+        default="playlist",
+        help="Tipo da coleção no MOC (default: playlist)",
+    )
+    parser.add_argument(
+        "--nome-colecao",
+        default=None,
+        help="Substitui o título da coleção no MOC",
+    )
+    parser.add_argument(
+        "--codigo-pasta",
+        default=None,
+        help="Código/identificador de pasta da coleção",
+    )
+    parser.add_argument(
+        "--prefixo-item",
+        default=None,
+        help="Prefixo aplicado aos itens da coleção",
+    )
+    parser.add_argument(
+        "--bonus-ultimos",
+        type=int,
+        default=0,
+        help="Marca os últimos N itens da coleção como bónus (por omissão: 0)",
+    )
+    parser.add_argument(
+        "--rotulo-bonus",
+        default="Bónus",
+        help="Rótulo usado nos itens marcados como bónus (por omissão: Bónus)",
+    )
+    parser.add_argument(
+        "--tags-extra",
+        nargs="+",
+        default=None,
+        help="Tags extra a associar à coleção (ex.: --tags-extra python pkm)",
+    )
+    parser.add_argument(
+        "--processar-videos",
+        action="store_true",
+        help="Processa também os vídeos individuais da coleção após gerar/atualizar o MOC",
+    )
+    parser.add_argument(
+        "--saltar-bonus",
+        action="store_true",
+        help="Salta os itens marcados como bónus ao processar os vídeos da coleção",
+    )
+    parser.add_argument(
+        "--max-videos",
+        type=int,
+        default=None,
+        help="Limita o número de vídeos a processar nesta sessão (retoma nas seguintes)",
+    )
+    
     args = parser.parse_args()
 
     vault_path = _resolver_cofre(args.vault)
@@ -853,12 +1139,42 @@ def main() -> None:
             return
 
     if args.url:
-        try: 
+        if _url_tem_playlist(args.url) and not args.no_playlist:
+            try:
+                processar_colecao(
+                    args.url,
+                    extrator,
+                    analyzer,
+                    writer,
+                    tipo_colecao=args.tipo_colecao,
+                    nome_colecao=args.nome_colecao,
+                    codigo_pasta=args.codigo_pasta,
+                    prefixo_item=args.prefixo_item,
+                    bonus_ultimos=args.bonus_ultimos,
+                    rotulo_bonus=args.rotulo_bonus,
+                    tags_extra=args.tags_extra,
+                    processar_videos=args.processar_videos,
+                    saltar_bonus=args.saltar_bonus,
+                    max_videos=args.max_videos,
+                    forcar=args.forcar,
+                    modo_conferencia=modo_conf,
+                    vault_path=str(vault_path),
+                )
+                return
+            except QuotaExhaustedError as q:
+                _imprimir_quota_esgotada(q)
+                raise SystemExit(1)
+            except Exception as exc:
+                print(f"❌ Erro ao processar a coleção {args.url}: {exc}")
+                logger.exception("Falha ao processar a coleção %s", args.url)
+                return
+
+        try:
             processar_um_video(
                 args.url, extrator, analyzer, writer,
                 forcar=args.forcar,
                 modo_conferencia=modo_conf,
-                vault_path=str(vault_path),     # ← era args.vault
+                vault_path=str(vault_path),
             )
         except QuotaExhaustedError as q:
             _imprimir_quota_esgotada(q)
