@@ -1,6 +1,6 @@
 # 🧠 YouTube to Obsidian Knowledge Graph
 
-Ferramenta automatizada de PKM (*Personal Knowledge Management*) para transformar vídeos e conferências do YouTube num grafo de conhecimento atómico, denso e bidirecional no Obsidian, potenciado pelo Google Gemini com fallback automático para Groq quando a quota se esgota.
+Ferramenta automatizada de PKM (*Personal Knowledge Management*) para transformar vídeos, conferências e coleções (playlists, disciplinas e séries) do YouTube num grafo de conhecimento atómico, denso e bidirecional no Obsidian, potenciado pelo Google Gemini com fallback automático para Groq e DIT.ai quando a quota se esgota.
 
 ## 🌟 O que a Ferramenta Extrai Sistematicamente
 
@@ -110,6 +110,10 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # GROQ_MODEL=openai/gpt-oss-20b          # ou meta-models/muse-spark-open, etc.
 # Modelos de áudio (Whisper) são detetados automaticamente se disponíveis
 
+# --- DIT.ai (opcional; fallback adicional na cadeia LLM) ---
+# DIT_API_KEY=...
+# DIT_MODEL=google/gpt-6.2-astra
+
 # --- Cache local de respostas LLM (opcional) ---
 # CACHE_ATIVO=1
 # CACHE_DIR_NAME=.cache_llm
@@ -136,6 +140,7 @@ Quando a quota do Gemini se esgota, a ferramenta tenta automaticamente:
 
 1. O modelo Gemini lite (se configurado em `FALLBACK_MODEL`).
 2. O modelo Groq (se `GROQ_API_KEY` estiver definida).
+3. O modelo DIT.ai (se `DIT_API_KEY` estiver definida).
 
 Quando o YouTube não disponibiliza legendas:
 
@@ -169,7 +174,7 @@ No arranque do `main.py`, a linha de log confirma que o cofre foi reconhecido:
 Vault inicializado | vault_path=... | pasta_videos=...
 ```
 
-E `uv run main.py --help` mostra os flags disponíveis (`--vault`, `--calibre`, `--validar-links`/`--no-validar-links`, `--forcar`, `--split`, `--unico`, `--sem-cache`, `--so-cache`, `--limpar-cache`, `--atualizar-pessoas-calibre`).
+E `uv run main.py --help` mostra todos os flags disponíveis (vídeo único, listas, coleções/playlists, sincronização de obras, cache e validação de links).
 
 ### Diagnóstico rápido
 
@@ -192,63 +197,197 @@ Já no `.gitignore`:
 - O `cookies.txt` (opcional, para contornar bloqueios do YouTube) é procurado no **cwd**, não na raiz do projeto. Se o usar, coloque-o na pasta de onde corre o `main.py`.
 - O código usa `pathlib.Path`; funciona em Windows, Linux e macOS. Os exemplos acima usam caminhos Windows por ser o ambiente de referência.
 
-## 🚀 Uso
+## 🚀 Guia de Uso no Dia a Dia
 
-### 1. Abrir o Menu Interativo
+### 1. Menu interativo (ponto de entrada rápido)
+
+Se preferires um menu guiado no terminal sem memorizar flags (inclui vídeo único, listas, **coleções/playlists na opção 11**, sincronização de obras, cache e Calibre):
+
 ```bash
 uv run python main.py
 ```
 
-### 2. Processar 1 vídeo diretamente
+---
+
+### 2. Processar um vídeo individual
+
 ```bash
 uv run python main.py "https://www.youtube.com/watch?v=..."
 ```
 
-### 3. Processar vídeos de uma lista (apenas os novos)
+O que acontece automaticamente:
+1. Extrai metadados e legendas (ou áudio + transcrição Whisper/Gemini se não houver legendas).
+2. Analisa o conteúdo e gera uma nota estruturada em `Videos/`.
+3. Cria ou atualiza notas ligadas em `Pessoas/`, `Livros/`, `Temas/`, `Artefactos/`, `Organizações/` e a nota-índice do canal em `Videos/Canais/`.
+4. Regista o resumo do vídeo na nota diária `YYYY-MM-DD.md` (antes da secção `# Resenha do dia`, se existir).
+5. Se o vídeo já tiver sido processado anteriormente (presente no histórico), é saltado automaticamente.
+
+Para reanalisar um vídeo já integrado (por exemplo, após atualizar regras ou prompts):
+```bash
+uv run python main.py "https://www.youtube.com/watch?v=..." --forcar
+```
+
+Se copiares um URL do YouTube que inclui `&list=...` mas quiseres processar **apenas esse vídeo** (sem abrir a playlist):
+```bash
+uv run python main.py "https://www.youtube.com/watch?v=...&list=..." --no-playlist
+```
+
+---
+
+### 3. Processar uma lista de URLs em lote
+
+Cria um ficheiro de texto (ex.: `lista_videos.txt`) com um URL por linha (linhas começadas por `#` são ignoradas):
+
 ```bash
 uv run python main.py --lista lista_videos.txt
 ```
 
-### 4. Forçar reprocessamento de vídeos anteriores com as novas regras
+- **Retomável:** se a quota da API se esgotar a meio da lista, os vídeos já concluídos ficam registados no histórico; basta voltar a correr o mesmo comando mais tarde para continuar dos restantes.
+- **Reprocessar tudo:** junta `--forcar` para ignorar o histórico.
+
+---
+
+### 4. Vídeos longos e conferências (`--split` vs `--unico`)
+
+Por omissão, em vídeos longos (acima de `LIMIAR_VIDEO_LONGO`), o pipeline usa o **Scout** para detetar se é uma conferência com várias palestras ou um vídeo contínuo (Map-Reduce). Podes forçar o comportamento quando necessário:
+
+- **Dividir em notas por palestra + MOC da conferência:**
+  ```bash
+  uv run python main.py "https://www.youtube.com/watch?v=..." --split
+  ```
+- **Consolidar tudo numa única nota (mesmo que seja longo):**
+  ```bash
+  uv run python main.py "https://www.youtube.com/watch?v=..." --unico
+  ```
+
+---
+
+### 5. Coleções: Playlists, Disciplinas e Séries
+
+Quando passas um URL de playlist (ou um vídeo com `list=` sem `--no-playlist`), a ferramenta cria uma subpasta dedicada em `Videos/<Coleção>/` com um **MOC** (`<Coleção>.md`) e tabela de progresso.
+
+#### Passo A — Planear primeiro (só criar/atualizar o MOC, sem gastar quota nos vídeos)
 ```bash
-uv run python main.py --lista lista_videos.txt --forcar
+uv run python main.py "https://www.youtube.com/playlist?list=..."
+```
+Isto extrai a lista de aulas/episódios, gera o MOC com todos os itens marcados como `⏳ pendente` e regista a coleção no diário `YYYY-MM-DD.md`.
+
+#### Passo B — Processar aos poucos (em sessões retomáveis)
+Para processar apenas N vídeos de cada vez (ex.: 2 aulas por dia):
+```bash
+uv run python main.py "https://www.youtube.com/playlist?list=..." --processar-videos --max-videos 2
+```
+Nas execuções seguintes, basta correr o mesmo comando:
+- Itens já processados (`✅`) são saltados automaticamente.
+- As notas individuais ficam numeradas dentro da subpasta da coleção (ex.: `Videos/SO2026/Lição 01 - ....md`) e ligadas ao MOC.
+- Os resumos detalhados ficam agregados no próprio MOC (secção `## 🗂️ Resumos dos Vídeos`), mantendo o diário `YYYY-MM-DD.md` limpo (apenas com o registo de progresso da coleção).
+- Secções manuais `## ...` que adicionares ao MOC ou às notas individuais são preservadas nas atualizações seguintes.
+
+#### Exemplos práticos para Disciplinas e Séries
+
+- **Disciplina / Curso universitário** (pasta própria, prefixo nas notas e últimos 2 vídeos marcados como bónus e saltados):
+  ```bash
+  uv run python main.py "https://www.youtube.com/playlist?list=..." \
+    --tipo-colecao disciplina \
+    --nome-colecao "Sistemas Operativos" \
+    --codigo-pasta SO2026 \
+    --prefixo-item "Lição" \
+    --bonus-ultimos 2 \
+    --rotulo-bonus "Extra" \
+    --saltar-bonus \
+    --tags-extra sistemas-operativos cs \
+    --processar-videos --max-videos 3
+  ```
+- **Série temática:**
+  ```bash
+  uv run python main.py "https://www.youtube.com/playlist?list=..." \
+    --tipo-colecao serie \
+    --nome-colecao "Designing Data-Intensive Applications" \
+    --prefixo-item "Cap." \
+    --processar-videos
+  ```
+
+Resumo das flags de coleção:
+- `--tipo-colecao {playlist,disciplina,serie}` (default: `playlist`)
+- `--nome-colecao`, `--codigo-pasta`, `--prefixo-item`, `--tags-extra`
+- `--bonus-ultimos N`, `--rotulo-bonus`, `--saltar-bonus`
+- `--processar-videos`, `--max-videos N`, `--no-playlist`
+
+---
+
+### 6. Sincronizar obras com Calibre e Zotero
+
+Para reconciliar fichas existentes em `Livros/` com os teus catálogos locais do Calibre e Zotero e criar fichas para aquisições recentes:
+
+```bash
+# Simular primeiro sem gravar alterações no cofre
+uv run python main.py --sincronizar-obras --dry-run --verbose
+
+# Executar sincronização real
+uv run python main.py --sincronizar-obras
 ```
 
-### 5. Forçar modo conferência (dividir em notas por palestra) ou nota única
-```bash
-uv run python main.py "https://www.youtube.com/watch?v=..." --split
-uv run python main.py "https://www.youtube.com/watch?v=..." --unico
-```
+Opções úteis:
+- `--sem-novas`: apenas atualiza/reconcilia fichas que já existem em `Livros/`.
+- `--fallback-dias N`: janela de dias a considerar na primeira execução (default: `7`).
+- `--calibre <nome_ou_caminho>`: seleciona uma biblioteca Calibre específica.
+- `--atualizar-pessoas-calibre`: percorre `Pessoas/` e atualiza a secção `### 📚 No Calibre`.
 
-### 6. Interface web (Streamlit)
+---
+
+### 7. Cache LLM e validação de links (depuração e rapidez)
+
+- `--sem-cache`: ignora a cache local (`.cache_llm/`) e força novas chamadas ao LLM.
+- `--so-cache`: corre apenas a partir da cache local (útil para testar alterações na escrita de notas Markdown sem gastar quota).
+- `--limpar-cache`: limpa a cache local do cofre antes de executar.
+- `--no-validar-links`: salta a verificação HTTP dos URLs extraídos (útil offline ou para acelerar lotes grandes).
+
+---
+
+### 8. Interface Web (Streamlit)
+
 ```bash
 uv run streamlit run app.py
 ```
+
+Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o modo de processamento (`Automático`, `--split` ou `--unico`), `--forcar` e validação de links. A área principal está organizada em 5 abas:
+1. **▶️ Processar Vídeos:** colar um ou vários URLs individuais com barra de progresso e logs em tempo real.
+2. **📚 Coleções / Playlists:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental com todas as opções acima.
+3. **📖 Sincronizar Obras:** executar a reconciliação com Calibre/Zotero (com modo `dry-run` e tabela de fichas alteradas/criadas).
+4. **🔍 Revisão de Canonicalização:** consultar `.canonicalizacao/revisao.md` para confirmar pares de entidades ambíguos.
+5. **🗂️ Histórico:** visualizar todos os vídeos e conferências já integrados no cofre.
 
 ## 🏗️ Arquitetura
 
 ```
 .
-├── analyzer.py                   # Análise com Gemini + fallback Groq (Map-Reduce, Scout)
+├── analyzer.py                   # Análise com Gemini + fallback Groq/DIT.ai (Map-Reduce, Scout)
 ├── app.py                        # Interface Streamlit
 ├── cache_local.py                # Cache de respostas LLM + estado do pipeline
 ├── calibre_catalogo.py           # Leitura e cache do catálogo Calibre
 ├── calibre_enriquecimento.py     # Enriquecimento de obras com Calibre
+├── calibre_integracao.py         # Integração e resolução de metadados Calibre
 ├── canonicalizer.py              # Canonicalização de entidades (rapidfuzz)
 ├── config.py                     # Configuração via .env
-├── extrator.py                   # Extração de metadados, legendas e áudio (yt-dlp + Groq Whisper)
+├── extrator.py                   # Extração de metadados, playlists, legendas e áudio (yt-dlp + Groq Whisper)
+├── lote_processamento.py         # Processamento em lote e estatísticas
 ├── main.py                       # CLI e menu interativo
-├── models.py                     # Esquemas Pydantic para Structured Outputs
+├── models.py                     # Esquemas Pydantic para Structured Outputs e ColecaoMOC
+├── pkm_grouping_threads.py       # Motor de travessia e agrupamento por fios de meada
 ├── README.md                     # Documentação do projeto
 ├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
 ├── scripts/
 │   └── listar-modelos.py
+├── sincronizacao_obras_estado.py # Gestão de estado incremental da sincronização de obras
 ├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
 ├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
 ├── vault_writer.py               # Fachada de compatibilidade para escrita no cofre Obsidian
 ├── pyproject.toml                # Configuração do projeto, dependências e pytest
 ├── vault/
 │   ├── __init__.py
+│   ├── actualizar_fichas_obras.py # Reconciliação de fichas de obras com Calibre/Zotero
+│   ├── canais.py                 # Notas-índice por canal em Videos/Canais/
+│   ├── colecoes.py               # MOCs, notas numeradas e diários de coleções/playlists/disciplinas/séries
 │   ├── conferencias.py           # Palestras individuais, MOC e diário de conferências
 │   ├── core.py                   # Orquestração central, YAML, diários, Calibre e validação de links
 │   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre), Temas e Artefactos
@@ -257,18 +396,22 @@ uv run streamlit run app.py
 ├── zotero_enriquecimento.py      # Cruzamento de obras/artigos citados com o catálogo Zotero
 └── tests/
     ├── __init__.py
+    ├── test_actualizacao_fichas_obra.py
     ├── test_app.py
     ├── test_app_ui.py
     ├── test_cache_llm.py
     ├── test_calibre_catalogo_fallback.py
     ├── test_cofre.py
+    ├── test_colecoes.py
     ├── test_conferencia_casos_limite.py
     ├── test_conferencia_fluxo_feliz.py
     ├── test_conferencia_sem_blocos.py
+    ├── test_dry_run_processamentos_agrupados.py
     ├── test_enriquecimento_livros_citados.py
+    ├── test_entidades_calibre.py
     ├── test_estatisticas_lote.py
     ├── test_fallback.py
-    ├── tests/test_groq_rapido.py
+    ├── test_groq_rapido.py
     ├── test_modelos_groq.py
     ├── test_main_casos_limite.py
     ├── test_main_lista_split.py
@@ -277,10 +420,14 @@ uv run streamlit run app.py
     ├── test_modularizacao_e_consistencia.py
     ├── test_nomes_capítulos_e_diario.py
     ├── test_pkm.py
+    ├── test_pkm_grouping_threads.py
     ├── test_regras_casos_limite.py
     ├── test_retry_transitorio.py
     ├── test_scout_prompt_regressao.py
+    ├── test_sincronizacao_obras_entrypoints.py
+    ├── test_sincronizar_obras_catalogos.py
     ├── test_validacao_entidades.py
+    ├── test_vault_calibre_integracao.py
     ├── test_vault_writer.py
     ├── test_videos_citados.py
     ├── test_videos_citados_em_conferencia.py
@@ -290,7 +437,7 @@ uv run streamlit run app.py
 ## 🗂️ Cofre Obsidian
 
 ```
-Videos/ (e subpastas por conferência com respetivo MOC)
+Videos/ (inclui Videos/Canais/ e subpastas por conferência ou coleção com respetivo MOC)
 Pessoas/, Organizações/, Livros/, Temas/, Artefactos/
 .canonicalizacao/ — estado por cofre, gerado automaticamente:
   aliases.yaml — dicionário de aliases (aprendido ao longo do tempo)
