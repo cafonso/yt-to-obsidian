@@ -27,6 +27,8 @@ from lote_processamento import executar_lote_com_resumo
 
 from main import (
     processar_um_video,
+    processar_colecao,
+    _url_tem_playlist,
     carregar_historico,
     _resolver_caminho_historico,
     _resolver_catalogo_zotero,
@@ -216,12 +218,13 @@ with st.sidebar:
 # ==============================================================================
 st.title("🧠 YouTube to Obsidian Knowledge Graph")
 
-tab_processar, tab_obras, tab_revisao, tab_historico = st.tabs(
+tab_processar, tab_colecoes, tab_obras, tab_revisao, tab_historico = st.tabs(
     [
         "▶️ Processar Vídeos",
-        "📚 Sincronizar Obras",
+        "📚 Coleções / Playlists",
+        "📖 Sincronizar Obras",
         "🔍 Revisão de Canonicalização",
-        "📚 Histórico",
+        "🗂️ Histórico",
     ]
 )
 
@@ -340,6 +343,163 @@ with tab_processar:
                     st.info(av)
                 for err in resumo.erros_detalhes:
                     st.error(err)
+
+
+# ------------------------------------------------------------------------------
+# ABA 2: COLEÇÕES / PLAYLISTS / DISCIPLINAS / SÉRIES
+# ------------------------------------------------------------------------------
+with tab_colecoes:
+    url_colecao = st.text_input(
+        "URL da playlist ou coleção do YouTube",
+        placeholder="https://www.youtube.com/playlist?list=...",
+        key="colecao_url_input",
+    ).strip()
+
+    with st.expander("Opções da coleção", expanded=True):
+        c_col1, c_col2, c_col3 = st.columns(3)
+        with c_col1:
+            tipo_colecao_ui = st.selectbox(
+                "Tipo de coleção",
+                options=["playlist", "disciplina", "serie"],
+                index=0,
+                key="colecao_tipo",
+            )
+            nome_colecao_ui = st.text_input(
+                "Nome da coleção (opcional)",
+                value="",
+                key="colecao_nome",
+                help="Substitui o título detetado na playlist.",
+            ).strip()
+        with c_col2:
+            codigo_pasta_ui = st.text_input(
+                "Código da pasta (opcional)",
+                value="",
+                placeholder="ex.: SO2026",
+                key="colecao_codigo_pasta",
+            ).strip()
+            prefixo_item_ui = st.text_input(
+                "Prefixo dos itens (opcional)",
+                value="",
+                placeholder="ex.: Lição",
+                key="colecao_prefixo",
+            ).strip()
+        with c_col3:
+            bonus_ultimos_ui = int(
+                st.number_input(
+                    "Últimos N itens como bónus",
+                    min_value=0,
+                    max_value=500,
+                    value=0,
+                    step=1,
+                    key="colecao_bonus_ultimos",
+                )
+            )
+            rotulo_bonus_ui = st.text_input(
+                "Rótulo dos bónus",
+                value="Bónus",
+                key="colecao_rotulo_bonus",
+            ).strip() or "Bónus"
+
+        c_col4, c_col5, c_col6 = st.columns([2, 1, 1])
+        with c_col4:
+            tags_extra_raw = st.text_input(
+                "Tags extra (separadas por espaços ou vírgulas)",
+                value="",
+                placeholder="ex.: python pkm sistemas",
+                key="colecao_tags_extra",
+            ).strip()
+        with c_col5:
+            processar_videos_col = st.checkbox(
+                "Processar vídeos",
+                value=False,
+                key="colecao_processar_videos",
+                help="Se desmarcado, gera/atualiza apenas o MOC da coleção.",
+            )
+            saltar_bonus_col = st.checkbox(
+                "Saltar bónus",
+                value=False,
+                key="colecao_saltar_bonus",
+            )
+        with c_col6:
+            max_videos_raw = int(
+                st.number_input(
+                    "Máx. vídeos na sessão (0 = todos)",
+                    min_value=0,
+                    max_value=500,
+                    value=0,
+                    step=1,
+                    key="colecao_max_videos",
+                )
+            )
+
+    col_btn_col, _ = st.columns([1, 3])
+    with col_btn_col:
+        iniciar_colecao = st.button(
+            "📚 Processar Coleção",
+            type="primary",
+            width="stretch",
+            key="colecao_iniciar_btn",
+        )
+
+    if iniciar_colecao:
+        if not url_colecao or not _url_tem_playlist(url_colecao):
+            st.warning("Introduza um URL de playlist/coleção do YouTube válido (com `list=...`).")
+        else:
+            tags_extra_list = [
+                t.strip()
+                for t in tags_extra_raw.replace(",", " ").split()
+                if t.strip()
+            ] or None
+            max_videos_efetivo = max_videos_raw if max_videos_raw > 0 else None
+
+            status_col = st.empty()
+            st.subheader("📡 Progresso da Coleção")
+            log_area_col = st.empty()
+
+            extrator_col = YouTubeExtractor()
+            analyzer_col = VideoAnalyzer(vault_path=vault_path)
+            catalogo_zotero_col = _resolver_catalogo_zotero()
+            writer_col = _criar_vault_writer_app(
+                vault_path,
+                validar_links=validar_links,
+                biblioteca_calibre=biblioteca_calibre,
+                catalogo_zotero=catalogo_zotero_col,
+            )
+
+            stream_logs_col = StreamlitLogStream(log_area_col)
+            status_col.info(f"A processar coleção: `{url_colecao}`")
+
+            with redirect_stdout(stream_logs_col):
+                try:
+                    caminho_moc_res = processar_colecao(
+                        url_colecao,
+                        extrator_col,
+                        analyzer_col,
+                        writer_col,
+                        tipo_colecao=tipo_colecao_ui,
+                        nome_colecao=nome_colecao_ui or None,
+                        codigo_pasta=codigo_pasta_ui or None,
+                        prefixo_item=prefixo_item_ui or None,
+                        bonus_ultimos=bonus_ultimos_ui,
+                        rotulo_bonus=rotulo_bonus_ui,
+                        tags_extra=tags_extra_list,
+                        processar_videos=processar_videos_col,
+                        saltar_bonus=saltar_bonus_col,
+                        max_videos=max_videos_efetivo,
+                        forcar=forcar,
+                        modo_conferencia=modo_conferencia,
+                        vault_path=vault_path,
+                        data_leitura=data_leitura.isoformat(),
+                    )
+                except QuotaExhaustedError:
+                    status_col.error(
+                        "⚠️ Quota da API Gemini esgotada durante o processamento da coleção. "
+                        "O MOC foi guardado com o progresso atual para retomar na próxima sessão."
+                    )
+                except Exception as exc:
+                    status_col.error(f"❌ Erro ao processar a coleção: {exc}")
+                else:
+                    status_col.success(f"✓ MOC da coleção criado/atualizado em: `{caminho_moc_res}`")
 
 
 # ------------------------------------------------------------------------------

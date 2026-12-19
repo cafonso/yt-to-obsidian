@@ -250,3 +250,61 @@ def test_app_ui_sem_urls_validos_emite_warning(monkeypatch, tmp_path):
 
     assert not chamou_processar
     assert ("st.warning", "Introduza pelo menos um URL do YouTube válido.") in calls
+
+
+def test_app_ui_processar_colecao_chama_pipeline(monkeypatch, tmp_path):
+    calls: list[tuple[str, object]] = []
+    status_box = _FakeStatusBox(calls)
+    barra = _FakeBarra(calls)
+    recebido: dict[str, object] = {}
+
+    st_fake = _construir_streamlit_fake(
+        urls_texto="",
+        iniciar=False,
+        vault_path=str(tmp_path),
+        calls=calls,
+        status_box=status_box,
+        barra=barra,
+    )
+    st_fake.text_input = lambda label, value="", **kwargs: (
+        str(tmp_path)
+        if "Vault" in label
+        else "https://www.youtube.com/playlist?list=PL123456"
+        if "playlist" in label.lower()
+        else value
+    )
+    st_fake.button = lambda label, **kwargs: "Processar Coleção" in label
+
+    import main as main_mod
+
+    monkeypatch.setitem(sys.modules, "streamlit", st_fake)
+    monkeypatch.setattr(main_mod, "processar_um_video", lambda **kwargs: False)
+
+    def _fake_processar_colecao(url, extrator, analyzer, writer, **kwargs):
+        recebido["url"] = url
+        recebido.update(kwargs)
+        return tmp_path / "Videos" / "PL123456" / "PL123456.md"
+
+    monkeypatch.setattr(main_mod, "processar_colecao", _fake_processar_colecao)
+
+    import extrator as extrator_mod
+    import analyzer as analyzer_mod
+    import vault_writer as vw_mod
+
+    monkeypatch.setattr(extrator_mod, "YouTubeExtractor", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        analyzer_mod,
+        "VideoAnalyzer",
+        lambda vault_path=None: SimpleNamespace(estado_pipeline=SimpleNamespace()),
+    )
+    monkeypatch.setattr(vw_mod, "ObsidianVaultWriter", lambda *a, **kw: SimpleNamespace())
+
+    if "app" in sys.modules:
+        del sys.modules["app"]
+    importlib.import_module("app")
+
+    assert recebido["url"] == "https://www.youtube.com/playlist?list=PL123456"
+    assert recebido["tipo_colecao"] == "playlist"
+    assert recebido["processar_videos"] is False
+    status_success = [msg for kind, msg in calls if kind == "status.success"]
+    assert any("MOC da coleção criado/atualizado em" in msg for msg in status_success)

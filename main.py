@@ -620,6 +620,7 @@ def menu_interativo(
         print("8. Mudar biblioteca do Calibre")
         print("9. Atualizar notas de Pessoas com catálogo Calibre")
         print("10. Sincronizar obras (Calibre + Zotero)")
+        print("11. Processar coleção / playlist (MOC e vídeos)")
         print("0. Sair")
         print("=" * 50)
 
@@ -739,6 +740,64 @@ def menu_interativo(
                         incluir_ficheiros=ha_alteracoes,
                     )
                 )
+        elif opcao == "11":
+            url_col = input("\nCola o link da playlist/coleção do YouTube: ").strip()
+            if not url_col or not _url_tem_playlist(url_col):
+                print("⚠️ URL inválido ou sem referência a playlist (`list=...`).")
+                continue
+
+            tipo_raw = (
+                input("Tipo de coleção [playlist/disciplina/serie] (default: playlist): ")
+                .strip()
+                .lower()
+            )
+            tipo_col = tipo_raw if tipo_raw in ("playlist", "disciplina", "serie") else "playlist"
+            nome_col = input("Nome da coleção (Enter para usar o da playlist): ").strip() or None
+            codigo_col = input("Código da pasta (Enter para omitir, ex.: SO2026): ").strip() or None
+            prefixo_col = input("Prefixo dos itens (Enter para omitir, ex.: Lição): ").strip() or None
+
+            bonus_raw = input("Últimos N itens como bónus (default: 0): ").strip()
+            bonus_col = int(bonus_raw) if bonus_raw.isdigit() else 0
+            rotulo_col = "Bónus"
+            if bonus_col > 0:
+                rotulo_col = input("Rótulo dos bónus (default: Bónus): ").strip() or "Bónus"
+
+            tags_raw = input("Tags extra separadas por espaços/vírgulas (Enter para omitir): ").strip()
+            tags_col = [t.strip() for t in tags_raw.replace(",", " ").split() if t.strip()] or None
+
+            proc_resp = input("Processar vídeos individuais após gerar o MOC? [s/N]: ").strip().lower()
+            proc_videos = proc_resp in ("s", "sim")
+
+            saltar_bonus_col = False
+            max_videos_col = None
+            if proc_videos:
+                if bonus_col > 0:
+                    saltar_resp = input("Saltar itens bónus? [s/N]: ").strip().lower()
+                    saltar_bonus_col = saltar_resp in ("s", "sim")
+                max_raw = input("Máximo de vídeos nesta sessão (Enter para todos): ").strip()
+                if max_raw.isdigit() and int(max_raw) > 0:
+                    max_videos_col = int(max_raw)
+
+            try:
+                processar_colecao(
+                    url_col,
+                    extrator,
+                    analyzer,
+                    writer,
+                    tipo_colecao=tipo_col,
+                    nome_colecao=nome_col,
+                    codigo_pasta=codigo_col,
+                    prefixo_item=prefixo_col,
+                    bonus_ultimos=bonus_col,
+                    rotulo_bonus=rotulo_col,
+                    tags_extra=tags_col,
+                    processar_videos=proc_videos,
+                    saltar_bonus=saltar_bonus_col,
+                    max_videos=max_videos_col,
+                    vault_path=vault_path,
+                )
+            except Exception as exc:
+                print(f"❌ Erro ao processar a coleção: {exc}")
         elif opcao == "0":
             print("\nAté breve!")
             break
