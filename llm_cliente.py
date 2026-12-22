@@ -24,9 +24,20 @@ except ImportError:  # pragma: no cover
 class QuotaExhaustedError(Exception):
     """Levantada quando a API Gemini devolve 429 RESOURCE_EXHAUSTED (quota esgotada)."""
 
-    def __init__(self, mensagem: str, contexto: str = "video"):
+    indice: int | None
+    total: int | None
+
+    def __init__(
+        self,
+        mensagem: str,
+        contexto: str = "video",
+        indice: int | None = None,
+        total: int | None = None,
+    ):
         super().__init__(mensagem)
         self.contexto = contexto
+        self.indice = indice
+        self.total = total
 
 
 _CODIGOS_OU_TOKENS_TRANSITORIOS = (

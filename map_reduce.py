@@ -306,7 +306,7 @@ Responde estritamente de acordo com o esquema JSON fornecido.
                 sintese,
                 meta={"etapa": "sintese_global", "modelo": analyzer.model_name},
             )
-            titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo")
+            titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo") or "Vídeo sem título"
             resumo_executivo = sintese.resumo_executivo
             takeaways_principais = sintese.takeaways_principais
         except Exception as e_sintese:

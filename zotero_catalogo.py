@@ -157,7 +157,15 @@ class CatalogoZotero:
 
     def carregar(self) -> int:
         """Lê o `zotero.sqlite` via cópia temporária em modo `ro` e indexa os itens."""
-        db_origem = self.zotero_dir / "zotero.sqlite"
+        if self.zotero_dir is None:
+            logger.warning("Diretório do Zotero não configurado.")
+            self.entradas = []
+            self._por_doi.clear()
+            self._por_titulo_norm.clear()
+            self._carregado = True
+            return 0
+        zotero_dir = self.zotero_dir
+        db_origem = zotero_dir / "zotero.sqlite"
         if not db_origem.exists():
             logger.warning(f"Catálogo Zotero não encontrado em: {db_origem}")
             self.entradas = []
@@ -243,7 +251,7 @@ class CatalogoZotero:
                         att_key = att["att_key"]
                         link_mode = int(att["linkMode"] or 1)
                         nome_ficheiro, caminho_local, existe = _resolver_caminho_pdf(
-                            zotero_dir=self.zotero_dir,
+                            zotero_dir=zotero_dir,
                             att_key=att_key,
                             link_mode=link_mode,
                             raw_path=att["path"],

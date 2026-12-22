@@ -706,7 +706,7 @@ class ObsidianVaultWriter:
         dados_video: Dict[str, Any],
         video_wikilink: str,
         analise: AnaliseVideo,
-        data_leitura: str = None,
+        data_leitura: Optional[str] = None,
         caminho_destino: Optional[Path] = None,
         marcador_id: Optional[str] = None,
     ):
@@ -778,7 +778,7 @@ class ObsidianVaultWriter:
         self,
         nome: str,
         video_link: str,
-        artefactos_relacionados: List[str] = None,
+        artefactos_relacionados: Optional[List[str]] = None,
     ):
         self.entidades.salvar_ou_atualizar_organizacao(nome, video_link, artefactos_relacionados)
 
@@ -832,7 +832,7 @@ class ObsidianVaultWriter:
         self,
         dados_video: Dict[str, Any],
         analise: AnaliseVideo,
-        data_leitura: str = None,
+        data_leitura: Optional[str] = None,
         enriquecimentos_obras: Optional[Dict[str, Any]] = None,
         pasta_destino: Optional[Path] = None,
         nome_nota: Optional[str] = None,
@@ -874,7 +874,7 @@ class ObsidianVaultWriter:
         agenda: AgendaScout,
         sessao: SessaoScout,
         analise: PalestraAnalise,
-        data_leitura: str = None,
+        data_leitura: Optional[str] = None,
         historico: Optional[Dict[str, Any]] = None,
         enriquecimentos_obras: Optional[Dict[str, Any]] = None,
     ) -> Path:
@@ -898,7 +898,7 @@ class ObsidianVaultWriter:
         dados_video: Dict[str, Any],
         agenda: AgendaScout,
         palestras_processadas: List[Dict[str, Any]],
-        data_leitura: str = None,
+        data_leitura: Optional[str] = None,
     ) -> Path:
         return self.conferencias.salvar_ou_atualizar_moc_conferencia(
             dados_video, agenda, palestras_processadas, data_leitura
@@ -910,7 +910,7 @@ class ObsidianVaultWriter:
         agenda: AgendaScout,
         moc_wikilink: str,
         total_palestras: int,
-        data_leitura: str = None,
+        data_leitura: Optional[str] = None,
         pasta_conf_nome: Optional[str] = None,
     ):
         self.conferencias.atualizar_diario_conferencia(

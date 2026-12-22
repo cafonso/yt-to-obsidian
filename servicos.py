@@ -628,7 +628,7 @@ def processar_fio_mesmo_canal(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
-) -> ThreadState:
+) -> ThreadState | None:
     """Segue e processa automaticamente vídeos citados do mesmo canal (retomável).
 
     Usa `pkm_grouping_threads.run_resumable_thread` com estado em `<vault>/.fios_meada/`

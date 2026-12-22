@@ -176,7 +176,7 @@ class VideoAnalyzer:
         )
   
 
-    def _chamar_gemini_com_retry(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig, max_tentativas: int = None):
+    def _chamar_gemini_com_retry(self, modelo: str, conteudos: list, config_obj: types.GenerateContentConfig, max_tentativas: int | None = None):
         return chamar_gemini_com_retry(
             self.client,
             modelo,
@@ -395,7 +395,7 @@ DESCRIÇÃO ORIGINAL DO VÍDEO (RECURSOS, LINKS E TIMESTAMPS):
         dados_video: Dict[str, Any],
         agenda: AgendaScout,
         writer,
-        data_leitura: str = None,
+        data_leitura: str | None = None,
         forcar: bool = False,
     ) -> str:
         """Processa todas as palestras detetadas pelo Scout e gera as notas atómicas + MOC."""

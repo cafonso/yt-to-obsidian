@@ -183,7 +183,7 @@ class YouTubeExtractor:
                 "is_live": is_live,
                 "live_status": live_status,
             }
-    def transcrever_com_groq(self, caminho_audio: str | Path, idioma: str = None) -> str:
+    def transcrever_com_groq(self, caminho_audio: str | Path, idioma: str | None = None) -> str:
         """Transcreve um ficheiro de áudio usando o Whisper do Groq.
     
         Devolve o texto completo da transcrição.
@@ -213,7 +213,7 @@ class YouTubeExtractor:
         # response_format="text" devolve diretamente a string
         return transcricao if isinstance(transcricao, str) else transcricao.text   
         
-    def fatiar_audio(self, caminho_audio: str, duracao_chunk: int = None) -> List[Dict[str, Any]]:
+    def fatiar_audio(self, caminho_audio: str, duracao_chunk: int | None = None) -> List[Dict[str, Any]]:
         """
         Divide um ficheiro .m4a longo em segmentos usando ffmpeg (-c copy, sem re-encoding).
         Devolve uma lista de dicionários compatível com o pipeline Map-Reduce.
