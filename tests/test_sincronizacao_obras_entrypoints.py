@@ -79,6 +79,15 @@ def test_executar_sincronizacao_obras_padrao_e_resumo(tmp_path: Path, monkeypatc
     assert "Alteradas (2): Livro A.md, Livro B.md" in resumo
     assert "Criadas (1): Livro Novo.md" in resumo
 
+    res_dry, caminho_dry = executar_sincronizacao_obras_padrao(
+        _FakeCore(), caminho_estado=estado, dry_run=True
+    )
+    resumo_dry = formatar_resumo_sincronizacao_obras(res_dry, caminho_dry, incluir_ficheiros=True)
+    assert "A alterar: 2/10 (Calibre: 2, Zotero: 1) | A criar: 1 (Calibre: 1, Zotero: 0)" in resumo_dry
+    assert "Estado: dry-run (nenhum ficheiro alterado ou criado)" in resumo_dry
+    assert "Seriam alteradas (2): Livro A.md, Livro B.md" in resumo_dry
+    assert "Seriam criadas (1): Livro Novo.md" in resumo_dry
+
 
 def test_cli_sincronizar_obras_flags(monkeypatch, tmp_path: Path, capsys):
     chamadas: list[dict] = []
@@ -126,8 +135,8 @@ def test_cli_sincronizar_obras_flags(monkeypatch, tmp_path: Path, capsys):
     assert chamadas[0]["criar_novas_recentes"] is False
     assert chamadas[0]["fallback_dias"] == 14
     assert chamadas[0]["caminho_estado"] == str(estado)
-    assert "Reconciliadas: 1/4" in out
-    assert "Estado: dry-run" in out
+    assert "A alterar: 1/4" in out
+    assert "Estado: dry-run (nenhum ficheiro alterado ou criado)" in out
 
 
 def test_menu_interativo_opcao_10_sincroniza_e_cancela(monkeypatch, tmp_path: Path, capsys):

@@ -633,28 +633,46 @@ with tab_obras:
             st.success(resumo_sync)
 
         rec = resultado_sync.reconciliacao
+        eh_dry_run = resultado_sync.dry_run
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("Reconciliadas", f"{rec.atualizadas}/{rec.total_fichas}")
+            st.metric(
+                "A alterar" if eh_dry_run else "Reconciliadas",
+                f"{rec.atualizadas}/{rec.total_fichas}",
+            )
         with c2:
-            st.metric("Novas criadas", resultado_sync.novas_criadas)
+            st.metric(
+                "A criar" if eh_dry_run else "Novas criadas",
+                resultado_sync.novas_criadas,
+            )
         with c3:
             st.metric("Calibre", rec.matches_calibre)
         with c4:
             st.metric("Zotero", rec.matches_zotero)
 
+        acao_alt = "Seria alterada" if eh_dry_run else "Alterada"
+        acao_cri = "Seria criada" if eh_dry_run else "Criada"
         itens_detalhe = [
-            {"Ação": "Alterada", "Ficheiro": nome}
+            {"Ação": acao_alt, "Ficheiro": nome}
             for nome in rec.fichas_alteradas
         ] + [
-            {"Ação": "Criada", "Ficheiro": nome}
+            {"Ação": acao_cri, "Ficheiro": nome}
             for nome in resultado_sync.fichas_criadas
         ]
-        with st.expander("Detalhes de fichas alteradas e criadas", expanded=bool(itens_detalhe)):
+        titulo_expander = (
+            "Detalhes das alterações simuladas (dry-run)"
+            if eh_dry_run
+            else "Detalhes de fichas alteradas e criadas"
+        )
+        with st.expander(titulo_expander, expanded=bool(itens_detalhe)):
             if itens_detalhe:
                 st.dataframe(itens_detalhe, width="stretch", hide_index=True)
             else:
-                st.caption("Sem alterações ou novas fichas nesta execução.")
+                st.caption(
+                    "Nenhuma alteração ou nova ficha seria criada nesta simulação."
+                    if eh_dry_run
+                    else "Sem alterações ou novas fichas nesta execução."
+                )
 
 # ------------------------------------------------------------------------------
 # ABA 3: REVISÃO DE CANONICALIZAÇÃO (revisao.md)

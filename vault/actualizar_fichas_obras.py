@@ -493,14 +493,25 @@ def formatar_resumo_sincronizacao_obras(
 ) -> str:
     """Formata um resumo compacto de 2-3 linhas para terminal, menu e UI."""
     rec = resultado.reconciliacao
-    estado_txt = "dry-run" if resultado.dry_run else "atualizado"
+    if resultado.dry_run:
+        estado_txt = "dry-run (nenhum ficheiro alterado ou criado)"
+        rotulo_rec = "A alterar"
+        rotulo_novas = "A criar"
+        rotulo_alt = "Seriam alteradas"
+        rotulo_cri = "Seriam criadas"
+    else:
+        estado_txt = "atualizado"
+        rotulo_rec = "Reconciliadas"
+        rotulo_novas = "Novas"
+        rotulo_alt = "Alteradas"
+        rotulo_cri = "Criadas"
     destino_txt = f" ({Path(caminho_estado).as_posix()})" if caminho_estado else ""
 
     linhas = [
         (
-            f"Reconciliadas: {rec.atualizadas}/{rec.total_fichas} "
+            f"{rotulo_rec}: {rec.atualizadas}/{rec.total_fichas} "
             f"(Calibre: {rec.matches_calibre}, Zotero: {rec.matches_zotero}) | "
-            f"Novas: {resultado.novas_criadas} "
+            f"{rotulo_novas}: {resultado.novas_criadas} "
             f"(Calibre: {resultado.novas_calibre}, Zotero: {resultado.novas_zotero})"
         ),
         f"Estado: {estado_txt}{destino_txt}",
@@ -508,10 +519,10 @@ def formatar_resumo_sincronizacao_obras(
 
     if incluir_ficheiros:
         alt_txt = _formatar_lista_curta_ficheiros(
-            "Alteradas", rec.fichas_alteradas, limite=limite_ficheiros
+            rotulo_alt, rec.fichas_alteradas, limite=limite_ficheiros
         )
         cri_txt = _formatar_lista_curta_ficheiros(
-            "Criadas", resultado.fichas_criadas, limite=limite_ficheiros
+            rotulo_cri, resultado.fichas_criadas, limite=limite_ficheiros
         )
         if alt_txt:
             linhas.append(alt_txt)
