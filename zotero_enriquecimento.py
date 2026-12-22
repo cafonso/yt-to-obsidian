@@ -58,6 +58,11 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
         "preprint": "Preprint",
         "journalArticle": "Artigo de revista",
         "conferencePaper": "Conferência",
+        "webpage": "Página web",
+        "blogPost": "Blog",
+        "magazineArticle": "Artigo de revista",
+        "newspaperArticle": "Artigo de jornal",
+        "document": "Documento",
     }.get(entrada.item_type, entrada.item_type)
 
     if tipo_rotulo:
@@ -71,6 +76,8 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
         linhas.append(f"- **Data:** {entrada.data}")
     if entrada.doi:
         linhas.append(f"- **DOI:** {entrada.doi}")
+    if entrada.url:
+        linhas.append(f"- **Link:** [Abrir na web]({entrada.url})")
     if entrada.key:
         linhas.append(
             f"- **Zotero:** [Abrir registo no Zotero](zotero://select/library/items/{entrada.key})"

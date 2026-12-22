@@ -51,8 +51,8 @@ def _criar_base_zotero_teste(zotero_dir: Path) -> None:
             );
             CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
 
-            INSERT INTO itemTypes VALUES (1, 'preprint'), (2, 'journalArticle'), (3, 'attachment');
-            INSERT INTO fields VALUES (1, 'title'), (2, 'date'), (3, 'DOI');
+            INSERT INTO itemTypes VALUES (1, 'preprint'), (2, 'journalArticle'), (3, 'attachment'), (4, 'webpage'), (5, 'blogPost');
+            INSERT INTO fields VALUES (1, 'title'), (2, 'date'), (3, 'DOI'), (4, 'url');
 
             -- Artigo principal com PDF em storage/
             INSERT INTO items VALUES (10, 1, 'ITEMKEY1', '2024-01-01 00:00:00');
@@ -174,3 +174,89 @@ def test_nota_de_obra_sem_match_no_zotero_nao_cria_seccao_zotero(tmp_path: Path)
 
     assert "zotero://open-pdf/" not in conteudo
     assert "## Zotero" not in conteudo
+
+
+def test_nota_de_obra_web_no_zotero_inclui_link_externo(tmp_path: Path):
+    zotero_dir = tmp_path / "zotero"
+    vault_dir = tmp_path / "vault"
+    _criar_base_zotero_teste(zotero_dir)
+
+    conn = sqlite3.connect(zotero_dir / "zotero.sqlite")
+    try:
+        conn.executescript(
+            """
+            INSERT INTO items VALUES (30, 4, 'WEBKEY1', '2026-12-01 00:00:00');
+            INSERT INTO itemDataValues VALUES
+                (10, 'The Bitter Lesson', 'the bitter lesson'),
+                (11, '2019-03-13', '2019-03-13'),
+                (12, 'http://www.incompleteideas.net/IncIdeas/BitterLesson.html', 'http://www.incompleteideas.net/incideas/bitterlesson.html');
+            INSERT INTO itemData VALUES (30, 1, 10), (30, 2, 11), (30, 4, 12);
+            INSERT INTO creators VALUES (10, 'Rich', 'Sutton');
+            INSERT INTO itemCreators VALUES (30, 10, 0);
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    catalogo = CatalogoZotero(zotero_dir=zotero_dir)
+    catalogo.carregar()
+
+    writer = ObsidianVaultWriter(
+        vault_path=str(vault_dir),
+        validar_links=False,
+        catalogo_zotero=catalogo,
+    )
+    dados_video = {
+        "titulo": "Lições de Escala",
+        "canal": "Canal IA",
+        "canal_url": "https://www.youtube.com/@canalia",
+        "data": "2026-12-06",
+        "url": "https://www.youtube.com/watch?v=testBitterLesson",
+        "descricao": "",
+    }
+
+    writer.salvar_video(
+        dados_video,
+        _analise_com_obra("The Bitter Lesson", criador="Rich Sutton"),
+        data_leitura="2026-12-06",
+    )
+
+    notas_obras = list((vault_dir / "Livros").glob("*.md"))
+    assert len(notas_obras) == 1
+    conteudo = notas_obras[0].read_text(encoding="utf-8")
+
+    assert "- **Tipo:** Página web" in conteudo
+    assert "- **Link:** [Abrir na web](http://www.incompleteideas.net/IncIdeas/BitterLesson.html)" in conteudo
+    assert "zotero://select/library/items/WEBKEY1" in conteudo
+
+
+def test_catalogo_zotero_fallback_url_de_anexo_link_web(tmp_path: Path):
+    zotero_dir = tmp_path / "zotero"
+    _criar_base_zotero_teste(zotero_dir)
+
+    conn = sqlite3.connect(zotero_dir / "zotero.sqlite")
+    try:
+        conn.executescript(
+            """
+            INSERT INTO items VALUES (40, 5, 'BLOGKEY1', '2026-12-02 00:00:00');
+            INSERT INTO items VALUES (41, 3, 'LINKATT1', '2026-12-02 00:00:00');
+            INSERT INTO itemDataValues VALUES
+                (20, 'Ensaio Sobre Pensamento Lento', 'ensaio sobre pensamento lento'),
+                (21, 'https://exemplo.com/ensaio', 'https://exemplo.com/ensaio');
+            INSERT INTO itemData VALUES (40, 1, 20), (41, 4, 21);
+            INSERT INTO itemAttachments VALUES (41, 40, 3, 'text/html', NULL);
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    catalogo = CatalogoZotero(zotero_dir=zotero_dir)
+    catalogo.carregar()
+
+    match = catalogo.corresponder("Ensaio Sobre Pensamento Lento")
+    assert match is not None
+    entrada, _score = match
+    assert entrada.item_type == "blogPost"
+    assert entrada.url == "https://exemplo.com/ensaio"

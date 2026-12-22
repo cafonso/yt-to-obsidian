@@ -20,7 +20,16 @@ try:
 except ImportError:
     ZOTERO_DATA_DIR = None
     
-TIPOS_ACADEMICOS_PADRAO = ("preprint", "journalArticle", "conferencePaper")
+TIPOS_ACADEMICOS_PADRAO = (
+    "preprint",
+    "journalArticle",
+    "conferencePaper",
+    "webpage",
+    "blogPost",
+    "magazineArticle",
+    "newspaperArticle",
+    "document",
+)
 
 
 @dataclass
@@ -42,6 +51,7 @@ class EntradaZotero:
     autores: list[str] = field(default_factory=list)
     data: str = ""
     doi: str = ""
+    url: str = ""
     anexos_pdf: list[AnexoPdfZotero] = field(default_factory=list)
     data_adicao: str = ""
 
@@ -82,6 +92,16 @@ def _normalizar_doi(doi: str) -> str:
     limpo = doi.strip().lower()
     limpo = re.sub(r"^https?://(dx\.)?doi\.org/", "", limpo)
     return limpo.strip()
+
+
+def _normalizar_url_web(url: Optional[str]) -> str:
+    """Devolve o URL se for um link web válido (http/https), ou string vazia."""
+    if not url:
+        return ""
+    limpo = url.strip()
+    if limpo.lower().startswith(("http://", "https://")):
+        return limpo
+    return ""
 
 
 def _limpar_data_zotero(valor_data: Optional[str]) -> str:
@@ -143,11 +163,7 @@ class CatalogoZotero:
     ) -> None:
         destino = zotero_dir if zotero_dir is not None else ZOTERO_DATA_DIR
         self.zotero_dir: Path | None = Path(destino) if destino is not None else None
-        self.tipos_itens = tuple(tipos_itens) if tipos_itens is not None else (
-            "journalArticle",
-            "preprint",
-            "conferencePaper",
-        )
+        self.tipos_itens = tuple(tipos_itens) if tipos_itens is not None else TIPOS_ACADEMICOS_PADRAO
         self.entradas: list[EntradaZotero] = []
         self._por_doi: dict[str, EntradaZotero] = {}
         self._por_titulo_norm: dict[str, EntradaZotero] = {}
@@ -199,7 +215,8 @@ class CatalogoZotero:
                         i.dateAdded AS date_added,
                         GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'title' THEN idv.value END) AS title,
                         GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'date' THEN idv.value END) AS date_val,
-                        GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'DOI' THEN idv.value END) AS doi
+                        GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'DOI' THEN idv.value END) AS doi,
+                        GROUP_CONCAT(DISTINCT CASE WHEN f.fieldName = 'url' THEN idv.value END) AS url
                     FROM items i
                     JOIN itemTypes it ON it.itemTypeID = i.itemTypeID
                     LEFT JOIN itemData id ON id.itemID = i.itemID
@@ -267,6 +284,32 @@ class CatalogoZotero:
                             )
                         )
 
+                    url_item = _normalizar_url_web(row["url"])
+                    if not url_item:
+                        links_rows = conn.execute(
+                            """
+                            SELECT
+                                ia.path,
+                                MAX(CASE WHEN f.fieldName = 'url' THEN idv.value END) AS url_val
+                            FROM itemAttachments ia
+                            JOIN items i_att ON i_att.itemID = ia.itemID
+                            LEFT JOIN itemData id ON id.itemID = ia.itemID
+                            LEFT JOIN fields f ON f.fieldID = id.fieldID
+                            LEFT JOIN itemDataValues idv ON idv.valueID = id.valueID
+                            WHERE ia.parentItemID = ?
+                              AND ia.linkMode = 3
+                              AND i_att.itemID NOT IN (SELECT itemID FROM deletedItems)
+                            GROUP BY i_att.itemID
+                            ORDER BY i_att.itemID ASC
+                            """,
+                            (row["itemID"],),
+                        ).fetchall()
+                        for link_row in links_rows:
+                            candidato_url = _normalizar_url_web(link_row["url_val"]) or _normalizar_url_web(link_row["path"])
+                            if candidato_url:
+                                url_item = candidato_url
+                                break
+
                     entradas_carregadas.append(
                         EntradaZotero(
                             item_id=int(row["itemID"]),
@@ -276,6 +319,7 @@ class CatalogoZotero:
                             autores=autores,
                             data=_limpar_data_zotero(row["date_val"]),
                             doi=_normalizar_doi(row["doi"] or ""),
+                            url=url_item,
                             anexos_pdf=anexos_pdf,
                             data_adicao=str(row["date_added"] or "").strip(),
                         )
