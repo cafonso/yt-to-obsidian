@@ -10,8 +10,9 @@ import json
 import logging
 import os
 import re
+import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
 import config
@@ -25,6 +26,7 @@ from pkm_grouping_threads import (
     run_resumable_thread,
 )
 from regras import deve_saltar
+from utils import capturar_progresso, emitir_progresso
 from vault.colecoes import ColecoesWriter, construir_colecao_moc
 from vault.core import limpar_nome_ficheiro
 from vault.videos import atualizar_cadeias_citacoes_no_cofre
@@ -56,14 +58,35 @@ def carregar_historico(caminho_historico: Path) -> dict:
 
 
 def gravar_historico(historico: dict, caminho_historico: Path) -> None:
+    """Grava o ficheiro de histórico de forma atómica (ficheiro temporário + os.replace)."""
+    tmp_path: Optional[Path] = None
     try:
         caminho_historico.parent.mkdir(parents=True, exist_ok=True)
-        caminho_historico.write_text(
-            json.dumps(historico, indent=2, ensure_ascii=False),
+        conteudo = json.dumps(historico, indent=2, ensure_ascii=False)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
             encoding="utf-8",
-        )
+            dir=caminho_historico.parent,
+            prefix=f".{caminho_historico.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(conteudo)
+            tmp_file.flush()
+            try:
+                os.fsync(tmp_file.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, caminho_historico)
+        tmp_path = None
     except Exception as e:
         logger.warning("Não foi possível gravar o histórico '%s': %s", caminho_historico, e)
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def obter_vault_de_writer(writer: ObsidianVaultWriter) -> Optional[Path]:
@@ -166,6 +189,44 @@ def processar_um_video(
     registar_diario: bool = True,
     caminho_destino_resumo: Optional[Path] = None,
     profundidade_citacoes: Optional[int] = None,
+    on_progresso: Optional[Callable[[str], None]] = None,
+) -> bool:
+    with capturar_progresso(on_progresso):
+        return _processar_um_video_impl(
+            url=url,
+            extrator=extrator,
+            analyzer=analyzer,
+            writer=writer,
+            forcar=forcar,
+            data_leitura=data_leitura,
+            modo_conferencia=modo_conferencia,
+            vault_path=vault_path,
+            forcar_direto=forcar_direto,
+            pasta_destino=pasta_destino,
+            nome_nota=nome_nota,
+            prefixo_nota=prefixo_nota,
+            registar_diario=registar_diario,
+            caminho_destino_resumo=caminho_destino_resumo,
+            profundidade_citacoes=profundidade_citacoes,
+        )
+
+
+def _processar_um_video_impl(
+    url: str,
+    extrator: YouTubeExtractor,
+    analyzer: VideoAnalyzer,
+    writer: ObsidianVaultWriter,
+    forcar: bool = False,
+    data_leitura: Optional[str] = None,
+    modo_conferencia: Optional[str] = None,
+    vault_path: Optional[str | Path] = None,
+    forcar_direto: bool = False,
+    pasta_destino: Optional[Path] = None,
+    nome_nota: Optional[str] = None,
+    prefixo_nota: Optional[str] = None,
+    registar_diario: bool = True,
+    caminho_destino_resumo: Optional[Path] = None,
+    profundidade_citacoes: Optional[int] = None,
 ) -> bool:
     if not data_leitura:
         data_leitura = datetime.date.today().isoformat()
@@ -179,30 +240,31 @@ def processar_um_video(
     if deve_saltar(video_id, historico, forcar):
         return False
 
-    print("\n=======================================================")
-    print(f"▶️ A processar: {url}")
-    print("=======================================================")
+    emitir_progresso("\n=======================================================")
+    emitir_progresso(f"▶️ A processar: {url}")
+    emitir_progresso("=======================================================")
 
     dados_video = None
     estado_video = None
     try:
-        print("1/3 📥 A recolher metadados e transcrição do YouTube...")
+        emitir_progresso("1/3 📥 A recolher metadados e transcrição do YouTube...")
         dados_video = extrator.extrair_tudo(url)
         if not forcar_direto and (
             dados_video.get("is_live") or dados_video.get("live_status") in ("is_live", "is_upcoming")
         ):
             titulo = dados_video.get("titulo") or url
-            print(
+            emitir_progresso(
                 f"⏭️ Transmissão ao vivo / instável detetada ({titulo}) — a saltar este vídeo "
-                "para não bloquear o processamento (poderá ser tentado novamente mais tarde)."
+                "para não bloquear o processamento (poderá ser tentado novamente mais tarde).",
+                nivel=logging.WARNING,
             )
             return False
-        print(f"    ✓ Título: {dados_video['titulo']}")
-        print(f"    ✓ Canal: {dados_video['canal']}")
+        emitir_progresso(f"    ✓ Título: {dados_video['titulo']}")
+        emitir_progresso(f"    ✓ Canal: {dados_video['canal']}")
         if dados_video.get("transcricao"):
-            print(f"    ✓ Transcrição: {len(dados_video['transcricao'].splitlines())} linhas")
+            emitir_progresso(f"    ✓ Transcrição: {len(dados_video['transcricao'].splitlines())} linhas")
         else:
-            print("    ✓ Áudio capturado para processamento nativo")
+            emitir_progresso("    ✓ Áudio capturado para processamento nativo")
 
         estado_video = analyzer.estado_pipeline.carregar(dados_video, forcar=forcar)
         analyzer.estado_pipeline.guardar(dados_video, estado_video, passo_concluido="metadados")
@@ -220,7 +282,7 @@ def processar_um_video(
         )
 
         if deve_verificar_scout:
-            print("2/3 🧭 Vídeo longo detetado. A executar 'The Scout' para mapear a agenda da conferência...")
+            emitir_progresso("2/3 🧭 Vídeo longo detetado. A executar 'The Scout' para mapear a agenda da conferência...")
             try:
                 agenda = analyzer.executar_scout(dados_video, forcar=forcar)
                 eh_conf_mult = agenda.eh_conferencia and len(agenda.sessoes) > 1
@@ -236,8 +298,8 @@ def processar_um_video(
 
                 if eh_conf_mult:
                     dia_rotulo = agenda.dia_rotulo or f"Dia {agenda.dia or 1}"
-                    print(f"    ✓ Conferência detetada: '{agenda.nome_conferencia}' ({dia_rotulo})")
-                    print(f"    ✓ Total de palestras identificadas: {len(agenda.sessoes)}")
+                    emitir_progresso(f"    ✓ Conferência detetada: '{agenda.nome_conferencia}' ({dia_rotulo})")
+                    emitir_progresso(f"    ✓ Total de palestras identificadas: {len(agenda.sessoes)}")
 
                     caminho_moc = analyzer.processar_conferencia_completa(
                         dados_video, agenda, writer, data_leitura, forcar=forcar
@@ -263,14 +325,17 @@ def processar_um_video(
                         }
                         gravar_historico(historico, caminho_historico)
 
-                    print("\n🎉 Conferência integrada com sucesso no Obsidian!")
+                    emitir_progresso("\n🎉 Conferência integrada com sucesso no Obsidian!")
                     return True
                 else:
-                    print("    ℹ️ O Scout determinou que este vídeo é um conteúdo contínuo (não é conferência de múltiplos oradores).")
+                    emitir_progresso("    ℹ️ O Scout determinou que este vídeo é um conteúdo contínuo (não é conferência de múltiplos oradores).")
             except QuotaExhaustedError:
                 raise
             except Exception as e_scout:
-                print(f"    ⚠️ Scout encontrou erro ({e_scout}). A prosseguir com o pipeline normal...")
+                emitir_progresso(
+                    f"    ⚠️ Scout encontrou erro ({e_scout}). A prosseguir com o pipeline normal...",
+                    nivel=logging.WARNING,
+                )
                 if estado_video:
                     analyzer.estado_pipeline.guardar(
                         dados_video,
@@ -279,7 +344,7 @@ def processar_um_video(
                         erro=f"scout_erro: {str(e_scout)}",
                     )
 
-        print("2/3 🧠 A analisar com Gemini Flash (extração de pessoas, livros, temas)...")
+        emitir_progresso("2/3 🧠 A analisar com Gemini Flash (extração de pessoas, livros, temas)...")
         analise = analyzer.analisar(dados_video, forcar=forcar)
         analyzer.estado_pipeline.guardar(
             dados_video,
@@ -287,16 +352,16 @@ def processar_um_video(
             passo_concluido="analisar",
             proximo_passo="escrever_nota",
         )
-        print(f"    ✓ Título sugerido: {analise.titulo_sugerido}")
-        print(f"    ✓ Pessoas identificadas: {len(analise.pessoas)}")
-        print(f"    ✓ Obras/Livros citados: {len(analise.obras)}")
-        print(f"    ✓ Organizações: {len(analise.organizacoes)}")
-        print(f"    ✓ Artefactos: {len(analise.artefactos)}")
-        print(f"    ✓ Temas: {len(analise.temas)}")
+        emitir_progresso(f"    ✓ Título sugerido: {analise.titulo_sugerido}")
+        emitir_progresso(f"    ✓ Pessoas identificadas: {len(analise.pessoas)}")
+        emitir_progresso(f"    ✓ Obras/Livros citados: {len(analise.obras)}")
+        emitir_progresso(f"    ✓ Organizações: {len(analise.organizacoes)}")
+        emitir_progresso(f"    ✓ Artefactos: {len(analise.artefactos)}")
+        emitir_progresso(f"    ✓ Temas: {len(analise.temas)}")
         if analise.capitulos:
-            print(f"    ✓ Sessões/Capítulos: {len(analise.capitulos)}")
+            emitir_progresso(f"    ✓ Sessões/Capítulos: {len(analise.capitulos)}")
 
-        print("3/3 📁 A gerar teia de notas no Obsidian Vault...")
+        emitir_progresso("3/3 📁 A gerar teia de notas no Obsidian Vault...")
         kwargs_salvar = {}
         if pasta_destino is not None:
             kwargs_salvar["pasta_destino"] = pasta_destino
@@ -315,7 +380,7 @@ def processar_um_video(
             data_leitura,
             **kwargs_salvar,
         )
-        print(f"    ✓ Nota do vídeo criada em: {caminho_nota}")
+        emitir_progresso(f"    ✓ Nota do vídeo criada em: {caminho_nota}")
 
         analyzer.estado_pipeline.guardar(
             dados_video,
@@ -335,12 +400,12 @@ def processar_um_video(
             }
             gravar_historico(historico, caminho_historico)
 
-        print("🎉 Concluído com sucesso!")
+        emitir_progresso("🎉 Concluído com sucesso!")
         return True
     except QuotaExhaustedError:
         raise
     except Exception as e:
-        print(f"❌ Erro ao processar o vídeo {url}: {str(e)}")
+        emitir_progresso(f"❌ Erro ao processar o vídeo {url}: {str(e)}", nivel=logging.ERROR)
         logger.exception("Falha ao processar o vídeo %s", url)
         if dados_video:
             try:
@@ -384,10 +449,57 @@ def processar_colecao(
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
     profundidade_citacoes: Optional[int] = None,
+    on_progresso: Optional[Callable[[str], None]] = None,
 ) -> Path:
     """Extrai uma playlist/coleção, gera/atualiza o MOC na subpasta própria e processa os vídeos."""
+    with capturar_progresso(on_progresso):
+        return _processar_colecao_impl(
+            url,
+            extrator,
+            analyzer,
+            writer,
+            tipo_colecao=tipo_colecao,
+            nome_colecao=nome_colecao,
+            codigo_pasta=codigo_pasta,
+            prefixo_item=prefixo_item,
+            bonus_ultimos=bonus_ultimos,
+            rotulo_bonus=rotulo_bonus,
+            tags_extra=tags_extra,
+            processar_videos=processar_videos,
+            saltar_bonus=saltar_bonus,
+            max_videos=max_videos,
+            forcar=forcar,
+            modo_conferencia=modo_conferencia,
+            vault_path=vault_path,
+            data_leitura=data_leitura,
+            profundidade_citacoes=profundidade_citacoes,
+        )
+
+
+def _processar_colecao_impl(
+    url: str,
+    extrator: YouTubeExtractor,
+    analyzer: VideoAnalyzer,
+    writer: ObsidianVaultWriter,
+    *,
+    tipo_colecao: str = "playlist",
+    nome_colecao: Optional[str] = None,
+    codigo_pasta: Optional[str] = None,
+    prefixo_item: Optional[str] = None,
+    bonus_ultimos: int = 0,
+    rotulo_bonus: str = "Bónus",
+    tags_extra: Optional[list[str]] = None,
+    processar_videos: bool = False,
+    saltar_bonus: bool = False,
+    max_videos: Optional[int] = None,
+    forcar: bool = False,
+    modo_conferencia: Optional[str] = None,
+    vault_path: Optional[str | Path] = None,
+    data_leitura: Optional[str] = None,
+    profundidade_citacoes: Optional[int] = None,
+) -> Path:
     hoje = data_leitura or datetime.date.today().isoformat()
-    print(f"\n📚 A extrair coleção/playlist do YouTube: {url}")
+    emitir_progresso(f"\n📚 A extrair coleção/playlist do YouTube: {url}")
     dados_playlist = extrator.extrair_playlist(url)
     colecao = construir_colecao_moc(
         dados_playlist,
@@ -429,7 +541,7 @@ def processar_colecao(
             data_leitura=hoje,
             registar_diario=True,
         )
-        print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
+        emitir_progresso(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
         return caminho_moc
 
     caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
@@ -444,10 +556,10 @@ def processar_colecao(
     try:
         for item in colecao.itens:
             if limite is not None and processados_sessao >= limite:
-                print(f"⏸️ Limite da sessão atingido ({limite} vídeo(s)). Corre novamente para retomar.")
+                emitir_progresso(f"⏸️ Limite da sessão atingido ({limite} vídeo(s)). Corre novamente para retomar.")
                 break
             if saltar_bonus and getattr(item, "e_bonus", False):
-                print(f"⏭️ A saltar bónus: {item.titulo}")
+                emitir_progresso(f"⏭️ A saltar bónus: {item.titulo}")
                 if item.estado == "pendente":
                     item.estado = "ignorado"
                     caminho_moc = colecoes_writer.salvar_ou_atualizar_moc(
@@ -465,7 +577,7 @@ def processar_colecao(
                 )
                 continue
             if item.estado == "processado" and not forcar:
-                print(f"⏭️ Já processado anteriormente: {item.titulo}")
+                emitir_progresso(f"⏭️ Já processado anteriormente: {item.titulo}")
                 continue
 
             stem_item = colecoes_writer.formatar_stem_item(colecao, item)
@@ -531,7 +643,7 @@ def processar_colecao(
             registar_diario=True,
         )
 
-    print(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
+    emitir_progresso(f"    ✓ MOC da coleção criado/atualizado em: {caminho_moc}")
     return caminho_moc
 
 
@@ -628,12 +740,41 @@ def processar_fio_mesmo_canal(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
+    on_progresso: Optional[Callable[[str], None]] = None,
 ) -> ThreadState | None:
     """Segue e processa automaticamente vídeos citados do mesmo canal (retomável).
 
     Usa `pkm_grouping_threads.run_resumable_thread` com estado em `<vault>/.fios_meada/`
     e atualiza a secção reticular `## 🕸️ Cadeia de Vídeos Citados` no fim.
     """
+    with capturar_progresso(on_progresso):
+        return _processar_fio_mesmo_canal_impl(
+            url,
+            extrator,
+            analyzer,
+            writer,
+            max_depth=max_depth,
+            max_videos=max_videos,
+            forcar=forcar,
+            modo_conferencia=modo_conferencia,
+            vault_path=vault_path,
+            data_leitura=data_leitura,
+        )
+
+
+def _processar_fio_mesmo_canal_impl(
+    url: str,
+    extrator: YouTubeExtractor,
+    analyzer: VideoAnalyzer,
+    writer: ObsidianVaultWriter,
+    *,
+    max_depth: Optional[int] = None,
+    max_videos: Optional[int] = None,
+    forcar: bool = False,
+    modo_conferencia: Optional[str] = None,
+    vault_path: Optional[str | Path] = None,
+    data_leitura: Optional[str] = None,
+) -> ThreadState | None:
     root_video_id = extrair_id_youtube(url)
     if not root_video_id:
         raise ValueError(f"URL de vídeo YouTube inválido para fio de citações: {url!r}")
@@ -697,14 +838,14 @@ def processar_fio_mesmo_canal(
     def _process_node(tarefa: ThreadNodeTask) -> None:
         nonlocal processados_sessao
         if limite is not None and processados_sessao >= limite:
-            print(
+            emitir_progresso(
                 f"⏸️ Limite da sessão atingido no fio ({limite} vídeo(s)). "
                 "Corre novamente para retomar."
             )
             raise _LimiteSessaoFio()
 
         url_no = f"https://www.youtube.com/watch?v={tarefa.video_id}"
-        print(
+        emitir_progresso(
             f"\n🕸️ [Fio camada {tarefa.depth}/{prof_max}] A verificar: {url_no}"
         )
         fez = processar_um_video(
@@ -742,7 +883,7 @@ def processar_fio_mesmo_canal(
                 max_depth=prof_max,
                 writer=writer,
             )
-            print(
+            emitir_progresso(
                 f"    🕸️ Cadeias reticulares atualizadas: {stats_cad['atualizadas']} "
                 f"nota(s) alterada(s) ({stats_cad['com_cadeia']} com nível ≥ 2)."
             )

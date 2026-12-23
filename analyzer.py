@@ -18,6 +18,7 @@ from llm_cliente import (
     calcular_espera as _calcular_espera,  # noqa: F401
     chamar_gemini_com_retry,
     chamar_openai_compativel,
+    conteudos_tem_anexo_nao_textual,
     eh_erro_transitorio as _eh_erro_transitorio,  # noqa: F401
     executar_com_fallback,
     extrair_retry_after as _extrair_retry_after,  # noqa: F401
@@ -225,15 +226,18 @@ class VideoAnalyzer:
                 )
             )
 
-        if getattr(self, "groq_client", None):
-            tentativas.append(
-                ("Groq", lambda m: self._chamar_groq(m, conteudos, config_obj), config.GROQ_MODEL)
-            )
+        tem_anexo_multimodal = conteudos_tem_anexo_nao_textual(conteudos)
 
-        if getattr(self, "dit_client", None):
-            tentativas.append(
-                ("DIT", lambda m: self._chamar_dit(m, conteudos, config_obj), config.DIT_MODEL)
-            )
+        if not tem_anexo_multimodal:
+            if getattr(self, "groq_client", None):
+                tentativas.append(
+                    ("Groq", lambda m: self._chamar_groq(m, conteudos, config_obj), config.GROQ_MODEL)
+                )
+
+            if getattr(self, "dit_client", None):
+                tentativas.append(
+                    ("DIT", lambda m: self._chamar_dit(m, conteudos, config_obj), config.DIT_MODEL)
+                )
 
         return executar_com_fallback(tentativas)    
     

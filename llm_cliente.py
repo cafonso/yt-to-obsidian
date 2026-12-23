@@ -8,12 +8,14 @@ fornecedores OpenAI-compatible (Groq e DIT.ai).
 from __future__ import annotations
 
 import json
+import logging
 import random
 import re
 import time
 from typing import Any, Callable, Optional
 
 import config
+from utils import emitir_progresso
 
 try:
     from google.genai import types
@@ -124,9 +126,8 @@ def chamar_gemini_com_retry(
 
     for tentativa in range(1, max_tentativas + 1):
         try:
-            print(
-                f"    📡 A aguardar resposta do Gemini ({modelo}) [tentativa {tentativa}/{max_tentativas}]...",
-                flush=True,
+            emitir_progresso(
+                f"    📡 A aguardar resposta do Gemini ({modelo}) [tentativa {tentativa}/{max_tentativas}]..."
             )
             return client.models.generate_content(
                 model=modelo,
@@ -152,12 +153,17 @@ def chamar_gemini_com_retry(
                 raise
 
             espera = calcular_espera(tentativa, erro_str)
-            print(
+            emitir_progresso(
                 f"    ⚠️ Erro/Timeout ({erro_str[:60]}...). "
                 f"A aguardar {espera:.1f}s antes da tentativa {tentativa + 1}/{max_tentativas}...",
-                flush=True,
+                nivel=logging.WARNING,
             )
             sleep_fn(espera)
+
+
+def conteudos_tem_anexo_nao_textual(conteudos: list) -> bool:
+    """Devolve True se a lista de conteúdos incluir anexos multimodais (ex.: ficheiro de áudio)."""
+    return any(not isinstance(item, str) for item in (conteudos or []))
 
 
 def chamar_openai_compativel(
@@ -172,12 +178,17 @@ def chamar_openai_compativel(
     if not client:
         raise RuntimeError(f"Cliente {nome_provedor} não disponível.")
 
+    if conteudos_tem_anexo_nao_textual(conteudos):
+        raise ValueError(
+            f"{nome_provedor} não suporta anexos multimodais/áudio (apenas texto)."
+        )
+
     schema = getattr(config_obj, "response_schema", None)
     if schema is None:
         raise ValueError(f"Schema Pydantic necessário para o fallback {nome_provedor}.")
 
     modelo_final = (modelo or "").strip() or modelo_default
-    prompt = conteudos[0] if isinstance(conteudos[0], str) else str(conteudos[0])
+    prompt = "\n\n".join(c for c in conteudos if isinstance(c, str))
 
     system = (
         "Responde EXCLUSIVAMENTE com um objeto JSON válido que respeite o schema pedido. "
@@ -220,12 +231,15 @@ def executar_com_fallback(tentativas: list[tuple[str, Callable[[str], Any], str]
 
     for nome, funcao, modelo_usar in tentativas:
         try:
-            print(f"    → A tentar {nome} ({modelo_usar})...", flush=True)
+            emitir_progresso(f"    → A tentar {nome} ({modelo_usar})...")
             return funcao(modelo_usar)
         except Exception as e:
             ultimo_erro = e
             erros.append(f"{nome}: {e}")
-            print(f"    ⚠️ {nome} falhou: {str(e)[:120]}", flush=True)
+            emitir_progresso(
+                f"    ⚠️ {nome} falhou: {str(e)[:120]}",
+                nivel=logging.WARNING,
+            )
             continue
 
     if len(tentativas) == 1 and ultimo_erro is not None:

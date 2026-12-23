@@ -1,10 +1,13 @@
+from __future__ import annotations
+
 import os
+from dataclasses import dataclass, replace
 from pathlib import Path
-from dataclasses import dataclass
+from typing import Mapping, Optional
 
 try:
     from dotenv import load_dotenv
-    
+
     # Carrega .env ao lado deste ficheiro, antes de ler qualquer variável.
     load_dotenv(
         dotenv_path=Path(__file__).resolve().parent / ".env",
@@ -13,12 +16,6 @@ try:
 except ImportError:
     pass
 
-# ---------------------------------------------------------------------------
-# Cofre do Obsidian (obrigatório)
-# ---------------------------------------------------------------------------
-
-# O caminho real vem do .env (OBSIDIAN_VAULT_PATH); fallback genérico.
-DEFAULT_VAULT_PATH = os.environ.get("OBSIDIAN_VAULT_PATH", "Obsidian Vault")
 
 # Pastas organizadas dentro do cofre (nomes limpos e universais)
 PASTA_VIDEOS = "Videos"
@@ -28,98 +25,16 @@ PASTA_TEMAS = "Temas"
 PASTA_ARTEFACTOS = "Artefactos"
 PASTA_ORGANIZACOES = "Organizações"
 
-COFRE_PADRAO = Path(DEFAULT_VAULT_PATH)
-
-LIVRO_REGISTO = COFRE_PADRAO / "logs" / "yt_obsidian.log"
-LOG_LEVEL = "INFO"
-
 # Subtipos válidos para artefactos (usado para normalização defensiva)
 SUBTIPOS_ARTEFACTO = {
     "modelo", "framework", "ferramenta", "agente",
     "tecnica", "hardware", "plataforma", "dataset",
 }
 
-# Modelo Gemini predefinido
-MODELO_GEMINI = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
-FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "gemini-3.5-flash-lite")
-MODELO_SCOUT = os.environ.get("MODELO_SCOUT", "gemini-2.5-flash-lite")
-
-# Fallback
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_ATIVO = bool(GROQ_API_KEY)
-
-# Fallback2
-DIT_API_KEY = os.environ.get("DIT_API_KEY", "").strip()
-DIT_MODEL = os.environ.get("DIT_MODEL", "google/gpt-6.2-astra")
-DIT_ATIVO = bool(DIT_API_KEY)
-
-# Parâmetros para processamento de vídeos longos (fatiamento Map-Reduce)
-LIMIAR_VIDEO_LONGO_SEGUNDOS = int(os.environ.get("LIMIAR_VIDEO_LONGO", 45 * 60))  # 45 minutos
-DURACAO_CHUNK_SEGUNDOS = int(os.environ.get("DURACAO_CHUNK", 30 * 60))             # 30 minutos por fatia
-
-# ---------------------------------------------------------------------------
-# Canonicalização de entidades
-# ---------------------------------------------------------------------------
-
-# Caminhos dos ficheiros de suporte à canonicalização.
-# Por omissão, usam uma subpasta escondida dentro do vault do Obsidian.
-# Podes sobrepor tudo com CANON_DIR ou cada var individualmente.
-CANON_DIR = Path(os.environ.get("CANON_DIR", Path(DEFAULT_VAULT_PATH) / ".canonicalizacao"))
-ALIASES_PATH = Path(os.environ.get("ALIASES_PATH", CANON_DIR / "aliases.yaml"))
-DECISOES_PATH = Path(os.environ.get("DECISOES_PATH", CANON_DIR / "decisoes.jsonl"))
-REVISAO_PATH = Path(os.environ.get("REVISAO_PATH", CANON_DIR / "revisao.md"))
-
-# Thresholds de fusão fuzzy (0–100). Valores mais altos = menos fusões automáticas.
-CANON_THRESHOLD_FUSAO_AUTO = int(os.environ.get("CANON_THRESHOLD_FUSAO_AUTO", 95))
-CANON_THRESHOLD_REVISAO = int(os.environ.get("CANON_THRESHOLD_REVISAO", 85))
-
-# Se True, o fuzzy só compara nomes que partilham o último token (blocking).
-# Se False, compara contra todos os canónicos do tipo (mais lento, mais abrangente).
-CANON_BLOCKING_POR_ULTIMO_TOKEN = os.environ.get("CANON_BLOCKING_POR_ULTIMO_TOKEN", "1") == "1"
-
-# Se True, cada fusão confirmada é gravada em aliases.yaml para uso futuro.
-CANON_APRENDER_ALIASES = os.environ.get("CANON_APRENDER_ALIASES", "1") == "1"
-
-# Se True, escreve revisao.md (pares ambíguos) e decisoes.jsonl (auditoria).
-CANON_ESCREVER_REVISAO = os.environ.get("CANON_ESCREVER_REVISAO", "1") == "1"
-CANON_ESCREVER_DECISOES = os.environ.get("CANON_ESCREVER_DECISOES", "1") == "1"
-
-# DECISÕES ROTAÇÃO E DIMENSÃO
 DECISOES_MAX_BYTES = 2 * 1024 * 1024
 DECISOES_MAX_BACKUPS = 3
 
-# ---------------------------------------------------------------------------
-# Retry / backoff nas chamadas ao Gemini
-# ---------------------------------------------------------------------------
 
-# Número máximo de tentativas por chamada (inclui a primeira).
-GEMINI_MAX_TENTATIVAS = int(os.environ.get("GEMINI_MAX_TENTATIVAS", 5))
-
-# Backoff exponencial: espera = base * 2^(tentativa-1), limitada ao teto.
-GEMINI_BACKOFF_BASE_SEGUNDOS = float(os.environ.get("GEMINI_BACKOFF_BASE", 5.0))
-GEMINI_BACKOFF_TETO_SEGUNDOS = float(os.environ.get("GEMINI_BACKOFF_TETO", 120.0))
-
-# Jitter (fração aleatória adicionada/subtraída) para evitar thundering herd.
-GEMINI_BACKOFF_JITTER = float(os.environ.get("GEMINI_BACKOFF_JITTER", 0.2))
-
-# Bases específicas por tipo de erro (opcional; se None, usa a base geral).
-GEMINI_BACKOFF_BASE_429 = float(os.environ.get("GEMINI_BACKOFF_BASE_429", 15.0))
-GEMINI_BACKOFF_BASE_503 = float(os.environ.get("GEMINI_BACKOFF_BASE_503", 5.0))
-
-# Se True, tenta ler o header Retry-After da resposta e respeitá-lo.
-GEMINI_RESPEITAR_RETRY_AFTER = os.environ.get("GEMINI_RESPEITAR_RETRY_AFTER", "1") == "1"
-
-# ---------------------------------------------------------------------------
-# Cache local de respostas LLM
-# ---------------------------------------------------------------------------
-CACHE_ATIVO = os.environ.get("CACHE_ATIVO", "1") == "1"
-CACHE_DIR_NAME = os.environ.get("CACHE_DIR_NAME", ".cache_llm")
-CACHE_VERSAO = os.environ.get("CACHE_VERSAO", "v1")
-
-# ---------------------------------------------------------------------------
-# Integração com Calibre (catálogo em cache por biblioteca)
-# ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class BibliotecaCalibreConfig:
     nome: str
@@ -127,48 +42,241 @@ class BibliotecaCalibreConfig:
     url_nome: str = ""
 
 
-# ALTERADO: sem fallback. Se CALIBRE_LIBRARY_PATH não estiver definido,
-# BIBLIOTECA_CALIBRE_PADRAO fica None e o Calibre é simplesmente desativado.
-_calibre_path = os.environ.get("CALIBRE_LIBRARY_PATH", "").strip()
+def _parse_int(env: Mapping[str, str], chave: str, default: int, minimo: Optional[int] = None) -> int:
+    bruto = env.get(chave)
+    if bruto is None or str(bruto).strip() == "":
+        valor = default
+    else:
+        try:
+            valor = int(str(bruto).strip())
+        except ValueError:
+            valor = default
+    return max(minimo, valor) if minimo is not None else valor
 
-BIBLIOTECA_CALIBRE_PADRAO: BibliotecaCalibreConfig | None = (
-    BibliotecaCalibreConfig(
-        nome="Principal",
-        caminho=Path(_calibre_path),
-        url_nome=os.environ.get("CALIBRE_LIBRARY_URL_NAME", ""),
+
+def _parse_float(env: Mapping[str, str], chave: str, default: float) -> float:
+    bruto = env.get(chave)
+    if bruto is None or str(bruto).strip() == "":
+        return default
+    try:
+        return float(str(bruto).strip())
+    except ValueError:
+        return default
+
+
+def _parse_bool_1(env: Mapping[str, str], chave: str, default: str = "1") -> bool:
+    return env.get(chave, default) == "1"
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    """Configuração centralizada e imutável da aplicação (instanciável por ambiente/cofre)."""
+
+    vault_path: Path
+    livro_registo: Path
+    log_level: str
+
+    modelo_gemini: str
+    fallback_model: str
+    modelo_scout: str
+
+    groq_api_key: str
+    groq_model: str
+    groq_ativo: bool
+
+    dit_api_key: str
+    dit_model: str
+    dit_ativo: bool
+
+    limiar_video_longo_segundos: int
+    duracao_chunk_segundos: int
+
+    canon_dir: Path
+    aliases_path: Path
+    decisoes_path: Path
+    revisao_path: Path
+    canon_threshold_fusao_auto: int
+    canon_threshold_revisao: int
+    canon_blocking_por_ultimo_token: bool
+    canon_aprender_aliases: bool
+    canon_escrever_revisao: bool
+    canon_escrever_decisoes: bool
+
+    gemini_max_tentativas: int
+    gemini_backoff_base_segundos: float
+    gemini_backoff_teto_segundos: float
+    gemini_backoff_jitter: float
+    gemini_backoff_base_429: float
+    gemini_backoff_base_503: float
+    gemini_respeitar_retry_after: bool
+
+    cache_ativo: bool
+    cache_dir_name: str
+    cache_versao: str
+
+    biblioteca_calibre_padrao: Optional[BibliotecaCalibreConfig]
+    bibliotecas_calibre_conhecidas: tuple[BibliotecaCalibreConfig, ...]
+    pasta_cache_calibre_padrao: Path
+
+    zotero_data_dir: Optional[Path]
+    zotero_ativado: bool
+
+    profundidade_citacoes_padrao: int
+
+    def com_vault(self, novo_vault: str | Path) -> "AppSettings":
+        """Devolve uma nova instância de configuração apontada para outro cofre Obsidian."""
+        base = Path(novo_vault)
+        canon_dir = base / self.canon_dir.name
+        return replace(
+            self,
+            vault_path=base,
+            livro_registo=base / "logs" / self.livro_registo.name,
+            canon_dir=canon_dir,
+            aliases_path=canon_dir / self.aliases_path.name,
+            decisoes_path=canon_dir / self.decisoes_path.name,
+            revisao_path=canon_dir / self.revisao_path.name,
+        )
+
+    def caminhos_canonicalizacao(self) -> tuple[Path, Path, Path]:
+        """Devolve `(aliases_path, decisoes_path, revisao_path)` para o cofre desta instância."""
+        return (self.aliases_path, self.decisoes_path, self.revisao_path)
+
+
+def carregar_config(
+    env: Optional[Mapping[str, str]] = None,
+    vault_path: Optional[str | Path] = None,
+) -> AppSettings:
+    """Constrói um objeto `AppSettings` a partir do ambiente fornecido (por omissão `os.environ`)."""
+    fonte = os.environ if env is None else env
+
+    default_vault_str = str(vault_path) if vault_path is not None else fonte.get("OBSIDIAN_VAULT_PATH", "Obsidian Vault")
+    cofre = Path(default_vault_str)
+
+    canon_dir = Path(fonte.get("CANON_DIR", str(cofre / ".canonicalizacao")))
+    aliases_path = Path(fonte.get("ALIASES_PATH", str(canon_dir / "aliases.yaml")))
+    decisoes_path = Path(fonte.get("DECISOES_PATH", str(canon_dir / "decisoes.jsonl")))
+    revisao_path = Path(fonte.get("REVISAO_PATH", str(canon_dir / "revisao.md")))
+
+    groq_api_key = fonte.get("GROQ_API_KEY", "").strip()
+    dit_api_key = fonte.get("DIT_API_KEY", "").strip()
+
+    calibre_path_str = fonte.get("CALIBRE_LIBRARY_PATH", "").strip()
+    bib_calibre = (
+        BibliotecaCalibreConfig(
+            nome="Principal",
+            caminho=Path(calibre_path_str),
+            url_nome=fonte.get("CALIBRE_LIBRARY_URL_NAME", ""),
+        )
+        if calibre_path_str
+        else None
     )
-    if _calibre_path
-    else None
-)
 
-# Podes acrescentar outras bibliotecas aqui para alternar rapidamente em main.py / app.py
-BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = (
-    [BIBLIOTECA_CALIBRE_PADRAO] if BIBLIOTECA_CALIBRE_PADRAO else []
-)
-
-# Pasta .cache relativa à pasta de onde a aplicação é executada (sobreponível em main.py / app.py)
-PASTA_CACHE_CALIBRE_PADRAO = Path(os.environ.get("CALIBRE_CACHE_DIR", ".cache"))
-
-# ---------------------------------------------------------------------------
-# Integração com Zotero (catálogo local de artigos e PDFs)
-# ---------------------------------------------------------------------------
-# ALTERADO: sem fallback. Se ZOTERO_DATA_DIR não estiver definido,
-# ZOTERO_DATA_DIR fica None e o Zotero é desativado.
-_zotero_path = os.environ.get("ZOTERO_DATA_DIR", "").strip()
-ZOTERO_DATA_DIR: Path | None = Path(_zotero_path) if _zotero_path else None
-
-ZOTERO_ATIVADO = (
-    os.environ.get("ZOTERO_ATIVADO", "1").strip().lower()
-    not in {"0", "false", "nao", "não"}
-    and ZOTERO_DATA_DIR is not None
-)
-
-# ---------------------------------------------------------------------------
-# Cadeia reticular de vídeos citados (profundidade máxima na nota)
-# ---------------------------------------------------------------------------
-try:
-    PROFUNDIDADE_CITACOES_PADRAO = max(
-        0, int(os.environ.get("PROFUNDIDADE_CITACOES_PADRAO", "2"))
+    zotero_path_str = fonte.get("ZOTERO_DATA_DIR", "").strip()
+    zotero_dir = Path(zotero_path_str) if zotero_path_str else None
+    zotero_ativado = (
+        fonte.get("ZOTERO_ATIVADO", "1").strip().lower() not in {"0", "false", "nao", "não"}
+        and zotero_dir is not None
     )
-except ValueError:
-    PROFUNDIDADE_CITACOES_PADRAO = 2
+
+    return AppSettings(
+        vault_path=cofre,
+        livro_registo=cofre / "logs" / "yt_obsidian.log",
+        log_level=fonte.get("LOG_LEVEL", "INFO"),
+        modelo_gemini=fonte.get("GEMINI_MODEL", "gemini-3.6-flash"),
+        fallback_model=fonte.get("FALLBACK_MODEL", "gemini-3.5-flash-lite"),
+        modelo_scout=fonte.get("MODELO_SCOUT", "gemini-2.5-flash-lite"),
+        groq_api_key=groq_api_key,
+        groq_model=fonte.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+        groq_ativo=bool(groq_api_key),
+        dit_api_key=dit_api_key,
+        dit_model=fonte.get("DIT_MODEL", "google/gpt-6.2-astra"),
+        dit_ativo=bool(dit_api_key),
+        limiar_video_longo_segundos=_parse_int(fonte, "LIMIAR_VIDEO_LONGO", 45 * 60),
+        duracao_chunk_segundos=_parse_int(fonte, "DURACAO_CHUNK", 30 * 60),
+        canon_dir=canon_dir,
+        aliases_path=aliases_path,
+        decisoes_path=decisoes_path,
+        revisao_path=revisao_path,
+        canon_threshold_fusao_auto=_parse_int(fonte, "CANON_THRESHOLD_FUSAO_AUTO", 95),
+        canon_threshold_revisao=_parse_int(fonte, "CANON_THRESHOLD_REVISAO", 85),
+        canon_blocking_por_ultimo_token=_parse_bool_1(fonte, "CANON_BLOCKING_POR_ULTIMO_TOKEN", "1"),
+        canon_aprender_aliases=_parse_bool_1(fonte, "CANON_APRENDER_ALIASES", "1"),
+        canon_escrever_revisao=_parse_bool_1(fonte, "CANON_ESCREVER_REVISAO", "1"),
+        canon_escrever_decisoes=_parse_bool_1(fonte, "CANON_ESCREVER_DECISOES", "1"),
+        gemini_max_tentativas=_parse_int(fonte, "GEMINI_MAX_TENTATIVAS", 5),
+        gemini_backoff_base_segundos=_parse_float(fonte, "GEMINI_BACKOFF_BASE", 5.0),
+        gemini_backoff_teto_segundos=_parse_float(fonte, "GEMINI_BACKOFF_TETO", 120.0),
+        gemini_backoff_jitter=_parse_float(fonte, "GEMINI_BACKOFF_JITTER", 0.2),
+        gemini_backoff_base_429=_parse_float(fonte, "GEMINI_BACKOFF_BASE_429", 15.0),
+        gemini_backoff_base_503=_parse_float(fonte, "GEMINI_BACKOFF_BASE_503", 5.0),
+        gemini_respeitar_retry_after=_parse_bool_1(fonte, "GEMINI_RESPEITAR_RETRY_AFTER", "1"),
+        cache_ativo=_parse_bool_1(fonte, "CACHE_ATIVO", "1"),
+        cache_dir_name=fonte.get("CACHE_DIR_NAME", ".cache_llm"),
+        cache_versao=fonte.get("CACHE_VERSAO", "v1"),
+        biblioteca_calibre_padrao=bib_calibre,
+        bibliotecas_calibre_conhecidas=(bib_calibre,) if bib_calibre else (),
+        pasta_cache_calibre_padrao=Path(fonte.get("CALIBRE_CACHE_DIR", ".cache")),
+        zotero_data_dir=zotero_dir,
+        zotero_ativado=zotero_ativado,
+        profundidade_citacoes_padrao=_parse_int(fonte, "PROFUNDIDADE_CITACOES_PADRAO", 2, minimo=0),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Instância padrão e constantes de módulo (compatibilidade retroativa)
+# ---------------------------------------------------------------------------
+SETTINGS = carregar_config()
+
+DEFAULT_VAULT_PATH = str(SETTINGS.vault_path)
+COFRE_PADRAO = SETTINGS.vault_path
+LIVRO_REGISTO = SETTINGS.livro_registo
+LOG_LEVEL = SETTINGS.log_level
+
+MODELO_GEMINI = SETTINGS.modelo_gemini
+FALLBACK_MODEL = SETTINGS.fallback_model
+MODELO_SCOUT = SETTINGS.modelo_scout
+
+GROQ_API_KEY = SETTINGS.groq_api_key
+GROQ_MODEL = SETTINGS.groq_model
+GROQ_ATIVO = SETTINGS.groq_ativo
+
+DIT_API_KEY = SETTINGS.dit_api_key
+DIT_MODEL = SETTINGS.dit_model
+DIT_ATIVO = SETTINGS.dit_ativo
+
+LIMIAR_VIDEO_LONGO_SEGUNDOS = SETTINGS.limiar_video_longo_segundos
+DURACAO_CHUNK_SEGUNDOS = SETTINGS.duracao_chunk_segundos
+
+CANON_DIR = SETTINGS.canon_dir
+ALIASES_PATH = SETTINGS.aliases_path
+DECISOES_PATH = SETTINGS.decisoes_path
+REVISAO_PATH = SETTINGS.revisao_path
+CANON_THRESHOLD_FUSAO_AUTO = SETTINGS.canon_threshold_fusao_auto
+CANON_THRESHOLD_REVISAO = SETTINGS.canon_threshold_revisao
+CANON_BLOCKING_POR_ULTIMO_TOKEN = SETTINGS.canon_blocking_por_ultimo_token
+CANON_APRENDER_ALIASES = SETTINGS.canon_aprender_aliases
+CANON_ESCREVER_REVISAO = SETTINGS.canon_escrever_revisao
+CANON_ESCREVER_DECISOES = SETTINGS.canon_escrever_decisoes
+
+GEMINI_MAX_TENTATIVAS = SETTINGS.gemini_max_tentativas
+GEMINI_BACKOFF_BASE_SEGUNDOS = SETTINGS.gemini_backoff_base_segundos
+GEMINI_BACKOFF_TETO_SEGUNDOS = SETTINGS.gemini_backoff_teto_segundos
+GEMINI_BACKOFF_JITTER = SETTINGS.gemini_backoff_jitter
+GEMINI_BACKOFF_BASE_429 = SETTINGS.gemini_backoff_base_429
+GEMINI_BACKOFF_BASE_503 = SETTINGS.gemini_backoff_base_503
+GEMINI_RESPEITAR_RETRY_AFTER = SETTINGS.gemini_respeitar_retry_after
+
+CACHE_ATIVO = SETTINGS.cache_ativo
+CACHE_DIR_NAME = SETTINGS.cache_dir_name
+CACHE_VERSAO = SETTINGS.cache_versao
+
+BIBLIOTECA_CALIBRE_PADRAO: BibliotecaCalibreConfig | None = SETTINGS.biblioteca_calibre_padrao
+BIBLIOTECAS_CALIBRE_CONHECIDAS: list[BibliotecaCalibreConfig] = list(
+    SETTINGS.bibliotecas_calibre_conhecidas
+)
+PASTA_CACHE_CALIBRE_PADRAO = SETTINGS.pasta_cache_calibre_padrao
+
+ZOTERO_DATA_DIR: Path | None = SETTINGS.zotero_data_dir
+ZOTERO_ATIVADO = SETTINGS.zotero_ativado
+
+PROFUNDIDADE_CITACOES_PADRAO = SETTINGS.profundidade_citacoes_padrao

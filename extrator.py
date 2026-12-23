@@ -1,12 +1,33 @@
 import re
 import os
+import tempfile
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from youtube_transcript_api import YouTubeTranscriptApi
 import yt_dlp
 import subprocess
 import glob
 import config
+
+GROQ_WHISPER_MAX_BYTES = 24 * 1024 * 1024  # 24 MB (margem segura abaixo do limite de 25 MB)
+GROQ_WHISPER_CHUNK_SEGUNDOS = 10 * 60      # 10 minutos por fatia quando o áudio excede o limite
+
+
+def _normalizar_idioma_whisper(idioma: Optional[str]) -> Optional[str]:
+    """Converte códigos de idioma (ex.: 'pt-BR', 'en-US') para ISO-639-1 ('pt', 'en') ou None."""
+    if not idioma or not isinstance(idioma, str):
+        return None
+    codigo = idioma.strip().lower().replace("_", "-").split("-")[0]
+    if len(codigo) == 2 and codigo.isalpha():
+        return codigo
+    return None
+
+
+def _pasta_audio_temporario() -> Path:
+    """Devolve uma pasta temporária dedicada para ficheiros de áudio (fora do cwd)."""
+    pasta = Path(tempfile.gettempdir()) / "yt_obsidian_audio"
+    pasta.mkdir(parents=True, exist_ok=True)
+    return pasta
 
 
 def extrair_id_youtube(url: str) -> Optional[str]:
@@ -180,38 +201,132 @@ class YouTubeExtractor:
                 "url": info.get("webpage_url", url),
                 "descricao": info.get("description", ""),
                 "capitulos_originais": info.get("chapters") or [],
+                "idioma": _normalizar_idioma_whisper(idioma_original),
                 "is_live": is_live,
                 "live_status": live_status,
             }
-    def transcrever_com_groq(self, caminho_audio: str | Path, idioma: str | None = None) -> str:
-        """Transcreve um ficheiro de áudio usando o Whisper do Groq.
-    
-        Devolve o texto completo da transcrição.
-        """
+
+    def _transcrever_chunk_groq_verbose(
+        self,
+        client: Any,
+        caminho: Path,
+        idioma: Optional[str] = None,
+        offset_segundos: float = 0.0,
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Envia um único ficheiro de áudio ao Groq Whisper em verbose_json e devolve (texto, blocos)."""
         from utils import registar_chamada_groq
+
+        kwargs: Dict[str, Any] = {
+            "model": "whisper-large-v3",
+            "response_format": "verbose_json",
+            "temperature": 0.0,
+        }
+        idioma_norm = _normalizar_idioma_whisper(idioma)
+        if idioma_norm:
+            kwargs["language"] = idioma_norm
+
+        with caminho.open("rb") as f:
+            resposta = client.audio.transcriptions.create(
+                file=(caminho.name, f.read()),
+                **kwargs,
+            )
+        registar_chamada_groq("whisper")
+
+        if isinstance(resposta, str):
+            return resposta.strip(), []
+
+        texto_bruto = (getattr(resposta, "text", None) or "").strip()
+        segmentos_raw = getattr(resposta, "segments", None)
+        if segmentos_raw is None and isinstance(resposta, dict):
+            texto_bruto = str(resposta.get("text") or "").strip()
+            segmentos_raw = resposta.get("segments")
+
+        blocos: List[Dict[str, Any]] = []
+        for seg in segmentos_raw or []:
+            if isinstance(seg, dict):
+                start = float(seg.get("start", 0.0) or 0.0)
+                end = float(seg.get("end", start) or start)
+                txt = str(seg.get("text", "") or "").replace("\n", " ").strip()
+            else:
+                start = float(getattr(seg, "start", 0.0) or 0.0)
+                end = float(getattr(seg, "end", start) or start)
+                txt = str(getattr(seg, "text", "") or "").replace("\n", " ").strip()
+            if txt:
+                blocos.append({
+                    "start": offset_segundos + start,
+                    "duration": max(0.0, end - start),
+                    "text": txt,
+                })
+
+        if blocos:
+            texto_fmt = "\n".join(f"{formatar_tempo(b['start'])} {b['text']}" for b in blocos)
+            return texto_fmt, blocos
+        return texto_bruto, []
+
+    def transcrever_com_groq_blocos(
+        self,
+        caminho_audio: str | Path,
+        idioma: str | None = None,
+        max_bytes_chunk: int = GROQ_WHISPER_MAX_BYTES,
+        duracao_chunk_segundos: int = GROQ_WHISPER_CHUNK_SEGUNDOS,
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Transcreve áudio com Groq Whisper (verbose_json), fatiando automaticamente se > 24 MB.
+
+        Devolve `(transcricao_formatada, blocos)` compatível com o pipeline Map-Reduce.
+        """
         from groq import Groq
-        import config
 
         if not config.GROQ_ATIVO:
             raise RuntimeError("GROQ_API_KEY não configurada.")
 
-        client = Groq(api_key=config.GROQ_API_KEY)
         caminho = Path(caminho_audio)
-
         if not caminho.exists():
             raise FileNotFoundError(f"Áudio não encontrado: {caminho}")
 
-        with caminho.open("rb") as f:
-            transcricao = client.audio.transcriptions.create(
-            file=(caminho.name, f.read()),
-            model="whisper-large-v3",          # ou "whisper-large-v3-turbo" se disponível
-            response_format="text",            # ou "verbose_json" se quiseres timestamps
-            language=idioma,                   # "pt", "en", etc. (opcional)
-            temperature=0.0,
-        )
-        registar_chamada_groq("whisper")
-        # response_format="text" devolve diretamente a string
-        return transcricao if isinstance(transcricao, str) else transcricao.text   
+        client = Groq(api_key=config.GROQ_API_KEY)
+        tamanho_bytes = caminho.stat().st_size
+
+        if tamanho_bytes <= max_bytes_chunk:
+            return self._transcrever_chunk_groq_verbose(client, caminho, idioma=idioma)
+
+        segmentos_audio = self.fatiar_audio(str(caminho), duracao_chunk=duracao_chunk_segundos)
+        if not segmentos_audio:
+            return self._transcrever_chunk_groq_verbose(client, caminho, idioma=idioma)
+
+        todos_blocos: List[Dict[str, Any]] = []
+        textos_fallback: List[str] = []
+        try:
+            for idx, seg in enumerate(segmentos_audio):
+                chunk_path = Path(seg["caminho_audio_chunk"])
+                offset_s = float(idx * duracao_chunk_segundos)
+                txt_chunk, blocos_chunk = self._transcrever_chunk_groq_verbose(
+                    client, chunk_path, idioma=idioma, offset_segundos=offset_s
+                )
+                if blocos_chunk:
+                    todos_blocos.extend(blocos_chunk)
+                elif txt_chunk:
+                    textos_fallback.append(txt_chunk)
+        finally:
+            for seg in segmentos_audio:
+                chunk_path_str = seg.get("caminho_audio_chunk")
+                if chunk_path_str:
+                    try:
+                        Path(chunk_path_str).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
+        if todos_blocos:
+            texto_final = "\n".join(f"{formatar_tempo(b['start'])} {b['text']}" for b in todos_blocos)
+            return texto_final, todos_blocos
+        return "\n".join(textos_fallback).strip(), []
+
+    def transcrever_com_groq(self, caminho_audio: str | Path, idioma: str | None = None) -> str:
+        """Transcreve um ficheiro de áudio usando o Whisper do Groq.
+
+        Devolve o texto completo da transcrição (com timestamps quando disponíveis).
+        """
+        texto, _ = self.transcrever_com_groq_blocos(caminho_audio, idioma=idioma)
+        return texto
         
     def fatiar_audio(self, caminho_audio: str, duracao_chunk: int | None = None) -> List[Dict[str, Any]]:
         """
@@ -314,8 +429,8 @@ class YouTubeExtractor:
         return "\n".join(linhas)
 
     def descarregar_audio(self, url: str, video_id: str) -> str:
-        """Descarrega apenas o stream de áudio comprimido em formato leve (m4a)."""
-        caminho_audio = f"temp_audio_{video_id}.m4a"
+        """Descarrega apenas o stream de áudio comprimido em formato leve (m4a) numa pasta temporária."""
+        caminho_audio = str(_pasta_audio_temporario() / f"temp_audio_{video_id}.m4a")
         opcoes = {
             'format': 'ba[ext=m4a]/ba',
             'outtmpl': caminho_audio,
@@ -363,12 +478,18 @@ class YouTubeExtractor:
 
         if not transcricao and not eh_direto:
             print("  ⚠️ Legendas de texto bloqueadas ou indisponíveis no YouTube.")
-            print("  🎧 A descarregar áudio leve para análise direta pelo Gemini Flash...")
+            print("  🎧 A descarregar áudio leve para transcrição/análise...")
             caminho_audio = self.descarregar_audio(url, video_id)
+            idioma_whisper = _normalizar_idioma_whisper(metadados.get("idioma"))
             # Tenta transcrever com Groq Whisper antes de enviar o áudio ao Gemini
             try:
-                print("  🎙️ A tentar transcrição com Groq Whisper...")
-                transcricao = self.transcrever_com_groq(caminho_audio, idioma="pt")
+                info_idioma = f" (idioma: {idioma_whisper})" if idioma_whisper else " (deteção automática)"
+                print(f"  🎙️ A tentar transcrição com Groq Whisper{info_idioma}...")
+                transcricao, blocos_groq = self.transcrever_com_groq_blocos(
+                    caminho_audio, idioma=idioma_whisper
+                )
+                if blocos_groq:
+                    blocos = blocos_groq
                 print("  ✓ Transcrição obtida via Groq Whisper.")
                 # Limpa o áudio temporário (já não é necessário)
                 try:

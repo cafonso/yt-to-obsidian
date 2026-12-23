@@ -516,3 +516,142 @@ class Canonicalizer:
                 vistos[chave] = canonical
                 resultado.append(canonical)
         return resultado
+
+
+# ---------------------------------------------------------------------------
+# Revisão interativa de pares ambíguos (revisao.md -> aliases.yaml)
+# ---------------------------------------------------------------------------
+
+_PADRAO_LINHA_REVISAO = re.compile(
+    r"^-\s+\*\*(?P<tipo>[^*]+)\*\*:\s+`(?P<raw>[^`]+)`\s*→\s*`(?P<canonical>[^`]+)`"
+    r"(?:\s*\(score\s+(?P<score>\d+),\s*método\s+(?P<metodo>[^)]+)\))?\s*$"
+)
+
+
+@dataclass(frozen=True)
+class ItemRevisao:
+    """Representa um par ambíguo pendente em `revisao.md`."""
+
+    tipo: str
+    raw: str
+    canonical: str
+    score: Optional[int] = None
+    metodo: str = "fuzzy"
+    linha_original: str = ""
+
+    @property
+    def assinatura(self) -> str:
+        return f"- **{self.tipo}**: `{self.raw}` → `{self.canonical}`"
+
+
+def ler_itens_revisao(revisao_path: str | Path) -> List[ItemRevisao]:
+    """Lê os pares ambíguos pendentes em `revisao.md`."""
+    caminho = Path(revisao_path)
+    if not caminho.exists():
+        return []
+
+    itens: List[ItemRevisao] = []
+    for linha in caminho.read_text(encoding="utf-8").splitlines():
+        linha_limpa = linha.strip()
+        match = _PADRAO_LINHA_REVISAO.match(linha_limpa)
+        if not match:
+            continue
+        score_str = match.group("score")
+        itens.append(
+            ItemRevisao(
+                tipo=match.group("tipo").strip(),
+                raw=match.group("raw").strip(),
+                canonical=match.group("canonical").strip(),
+                score=int(score_str) if score_str is not None else None,
+                metodo=(match.group("metodo") or "fuzzy").strip(),
+                linha_original=linha_limpa,
+            )
+        )
+    return itens
+
+
+def remover_item_revisao(revisao_path: str | Path, item: ItemRevisao) -> bool:
+    """Remove o par indicado de `revisao.md`, preservando as restantes entradas."""
+    caminho = Path(revisao_path)
+    if not caminho.exists():
+        return False
+
+    cabecalho = "# Revisão de canonicalização"
+    linhas_originais = caminho.read_text(encoding="utf-8").splitlines()
+    restantes: List[str] = []
+    removido = False
+
+    for linha in linhas_originais:
+        linha_limpa = linha.strip()
+        if not linha_limpa or linha_limpa == cabecalho:
+            continue
+        chave_linha = linha_limpa.split(" (score ")[0].strip()
+        if chave_linha == item.assinatura:
+            removido = True
+            continue
+        restantes.append(linha_limpa)
+
+    if not removido:
+        return False
+
+    if restantes:
+        caminho.write_text("\n".join([cabecalho, ""] + restantes) + "\n", encoding="utf-8")
+    else:
+        caminho.write_text("", encoding="utf-8")
+    return True
+
+
+def resolver_item_revisao(
+    aliases_path: str | Path,
+    decisoes_path: str | Path,
+    revisao_path: str | Path,
+    item: ItemRevisao,
+    acao: str,
+) -> bool:
+    """Resolve um par de `revisao.md`: `acao='aprovar'` (funde como alias) ou `acao='rejeitar'` (mantém separado)."""
+    if acao not in ("aprovar", "rejeitar"):
+        raise ValueError(f"Ação inválida para revisão: {acao!r} (use 'aprovar' ou 'rejeitar')")
+
+    canon = Canonicalizer(
+        aliases_path=Path(aliases_path),
+        decisoes_path=Path(decisoes_path),
+        revisao_path=Path(revisao_path),
+        aprender_aliases=True,
+        escrever_revisao=False,
+        escrever_decisoes=True,
+    )
+
+    entradas_tipo = canon._dict.setdefault(item.tipo, {})
+
+    if acao == "aprovar":
+        aliases = entradas_tipo.setdefault(item.canonical, [])
+        if norm(item.raw) != norm(item.canonical) and not any(
+            norm(a) == norm(item.raw) for a in aliases
+        ):
+            aliases.append(item.raw)
+        canon._decisoes.append(
+            Decisao(
+                tipo=item.tipo,
+                raw=item.raw,
+                canonical=item.canonical,
+                metodo="revisao_manual",
+                score=item.score,
+                incerto=False,
+            )
+        )
+    else:
+        entradas_tipo.setdefault(item.raw, [])
+        canon._decisoes.append(
+            Decisao(
+                tipo=item.tipo,
+                raw=item.raw,
+                canonical=item.raw,
+                metodo="revisao_rejeitada",
+                score=item.score,
+                incerto=False,
+            )
+        )
+
+    canon._reconstruir_lookup()
+    canon.gravar()
+    return remover_item_revisao(revisao_path, item)

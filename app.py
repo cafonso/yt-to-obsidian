@@ -2,7 +2,7 @@ import io
 import inspect
 import datetime
 from pathlib import Path
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 
 import streamlit as st
 
@@ -11,6 +11,7 @@ import config
 
 from extrator import YouTubeExtractor, extrair_id_youtube
 from analyzer import VideoAnalyzer, _resolver_caminhos_canonicalizacao, QuotaExhaustedError
+from canonicalizer import ler_itens_revisao, resolver_item_revisao
 from sincronizacao_obras_estado import (
     descrever_ultima_sincronizacao,
     resolver_caminho_estado_sincronizacao,
@@ -24,6 +25,7 @@ from vault.actualizar_fichas_obras import (
 )
 from vault_writer import ObsidianVaultWriter
 from lote_processamento import executar_lote_com_resumo
+from utils import capturar_progresso
 
 from servicos import (
     atualizar_cadeias_citacoes,
@@ -53,9 +55,35 @@ else:
 
 
 @_cache_resource
-
 def _obter_catalogo_zotero_app() -> object | None:
     return _resolver_catalogo_zotero()
+
+
+def _limpar_cache_zotero_app() -> None:
+    clear_fn = getattr(_obter_catalogo_zotero_app, "clear", None)
+    if callable(clear_fn):
+        clear_fn()
+
+
+_SESSION_STATE_FALLBACK: dict = {}
+
+
+def _obter_session_state() -> dict:
+    """Devolve `st.session_state` de forma segura (compatível com stubs mínimos de teste)."""
+    state = getattr(st, "session_state", None)
+    if state is not None:
+        return state
+    return _SESSION_STATE_FALLBACK
+
+
+def _container_seguro(*, border: bool = True):
+    container_fn = getattr(st, "container", None)
+    if not callable(container_fn):
+        return nullcontext()
+    try:
+        return container_fn(border=border)
+    except TypeError:
+        return container_fn()
 
 
 def _criar_vault_writer_app(
@@ -83,22 +111,44 @@ def _markdown_seguro(html: str) -> None:
         md_fn(html)
 
 class StreamlitLogStream(io.TextIOBase):
-    """Captura os prints do pipeline (Scout, Map-Reduce, Retry) e atualiza o painel em tempo real."""
+    """Recebe eventos de progresso (e fallback de stdout) e atualiza o painel por linha."""
 
-    def __init__(self, placeholder):
+    def __init__(self, placeholder, max_linhas: int = 60):
         self.placeholder = placeholder
+        self.max_linhas = max_linhas
         self.buffer = ""
+        self._parcial = ""
+
+    def _renderizar(self) -> None:
+        linhas = self.buffer.splitlines()[-self.max_linhas:]
+        self.placeholder.code("\n".join(linhas), language="text")
+
+    def registar(self, mensagem: str) -> None:
+        """Recebe uma mensagem completa via callback de progresso e renderiza uma única vez."""
+        if not mensagem:
+            return
+        if self._parcial:
+            self.buffer += self._parcial + "\n"
+            self._parcial = ""
+        self.buffer += mensagem.rstrip("\r\n") + "\n"
+        self._renderizar()
 
     def write(self, text: str) -> int:
-        if text:
-            self.buffer += text
-            # Mantém as últimas 60 linhas visíveis para fluidez
-            linhas = self.buffer.splitlines()[-60:]
-            self.placeholder.code("\n".join(linhas), language="text")
+        if not text:
+            return 0
+        self._parcial += text
+        if "\n" in self._parcial:
+            partes = self._parcial.split("\n")
+            self._parcial = partes.pop()
+            self.buffer += "\n".join(partes) + "\n"
+            self._renderizar()
         return len(text)
 
     def flush(self):
-        pass
+        if self._parcial:
+            self.buffer += self._parcial + "\n"
+            self._parcial = ""
+            self._renderizar()
 
 
 # ==============================================================================
@@ -240,6 +290,14 @@ with st.sidebar:
     )
     if callable(getattr(st, "markdown", None)):
         st.markdown(resumo_estado)
+
+    if st.button(
+        "🔄 Recarregar catálogo Zotero",
+        width="stretch",
+        key="recarregar_zotero_sidebar_btn",
+    ):
+        _limpar_cache_zotero_app()
+        st.rerun()
 # ==============================================================================
 # ÁREA PRINCIPAL: ABAS DE TRABALHO
 # ==============================================================================
@@ -317,7 +375,7 @@ with tab_processar:
                 extrator = YouTubeExtractor()
                 analyzer = VideoAnalyzer(vault_path=vault_path)
                 
-                catalogo_zotero = _resolver_catalogo_zotero()
+                catalogo_zotero = _obter_catalogo_zotero_app()
                 writer = _criar_vault_writer_app(
                     vault_path,
                     validar_links=validar_links,
@@ -357,7 +415,7 @@ with tab_processar:
                         profundidade_citacoes=profundidade_citacoes,
                     )
 
-                with redirect_stdout(stream_logs):
+                with capturar_progresso(stream_logs.registar), redirect_stdout(stream_logs):
                     try:
                         resumo = executar_lote_com_resumo(
                             urls_validos=urls_validos,
@@ -388,21 +446,60 @@ with tab_processar:
                 resumo_stats = resumo.resumo_texto
 
                 if stats.falhas == 0 and not resumo.avisos_detalhes:
-                    status_box.success(
+                    status_tipo = "success"
+                    status_msg = (
                         f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeo integrado no Obsidian.\n\n{resumo_stats}"
                         if stats.novos_integrados == 1
                         else f"🎉 Concluído! {stats.novos_integrados}/{stats.total_validos} vídeos integrados no Obsidian.\n\n{resumo_stats}"
-
                     )
+                    status_box.success(status_msg)
                 elif stats.falhas == 0:
-                    status_box.success(f"🎉 Concluído! {resumo_stats}")
+                    status_tipo = "success"
+                    status_msg = f"🎉 Concluído! {resumo_stats}"
+                    status_box.success(status_msg)
                 else:
-                    status_box.warning(f"⚠️ Terminado com falhas. {resumo_stats}")
+                    status_tipo = "warning"
+                    status_msg = f"⚠️ Terminado com falhas. {resumo_stats}"
+                    status_box.warning(status_msg)
 
                 for av in resumo.avisos_detalhes:
                     st.info(av)
                 for err in resumo.erros_detalhes:
                     st.error(err)
+
+                session_state = _obter_session_state()
+                session_state["ultimo_resultado_videos"] = {
+                    "status_tipo": status_tipo,
+                    "status_msg": status_msg,
+                    "avisos": list(resumo.avisos_detalhes),
+                    "erros": list(resumo.erros_detalhes),
+                    "logs": stream_logs.buffer,
+                }
+    else:
+        session_state = _obter_session_state()
+        ultimo_vid = session_state.get("ultimo_resultado_videos")
+        if ultimo_vid:
+            col_res_hdr, col_res_clr = st.columns([4, 1])
+            with col_res_hdr:
+                st.subheader("📋 Último resultado")
+            with col_res_clr:
+                if st.button("Limpar resultado", key="limpar_resultado_videos_btn", width="stretch"):
+                    session_state.pop("ultimo_resultado_videos", None)
+                    st.rerun()
+            if ultimo_vid["status_tipo"] == "success":
+                st.success(ultimo_vid["status_msg"])
+            else:
+                st.warning(ultimo_vid["status_msg"])
+            for av in ultimo_vid.get("avisos", []):
+                st.info(av)
+            for err in ultimo_vid.get("erros", []):
+                st.error(err)
+            logs_guardados = (ultimo_vid.get("logs") or "").strip()
+            if logs_guardados:
+                with st.expander("Ver logs da última execução", expanded=False):
+                    code_fn = getattr(st, "code", None)
+                    if callable(code_fn):
+                        code_fn("\n".join(logs_guardados.splitlines()[-60:]), language="text")
 
 
 # ------------------------------------------------------------------------------
@@ -518,7 +615,7 @@ with tab_colecoes:
 
             extrator_col = YouTubeExtractor()
             analyzer_col = VideoAnalyzer(vault_path=vault_path)
-            catalogo_zotero_col = _resolver_catalogo_zotero()
+            catalogo_zotero_col = _obter_catalogo_zotero_app()
             writer_col = _criar_vault_writer_app(
                 vault_path,
                 validar_links=validar_links,
@@ -529,7 +626,7 @@ with tab_colecoes:
             stream_logs_col = StreamlitLogStream(log_area_col)
             status_col.info(f"A processar coleção: `{url_colecao}`")
 
-            with redirect_stdout(stream_logs_col):
+            with capturar_progresso(stream_logs_col.registar), redirect_stdout(stream_logs_col):
                 try:
                     caminho_moc_res = processar_colecao(
                         url_colecao,
@@ -608,7 +705,7 @@ with tab_obras:
         )
 
     if sincronizar_obras_btn:
-        catalogo_zotero_atual = _resolver_catalogo_zotero()
+        catalogo_zotero_atual = _obter_catalogo_zotero_app()
         writer_obras = _criar_vault_writer_app(
             vault_path,
             validar_links=validar_links,
@@ -627,29 +724,8 @@ with tab_obras:
             resultado_sync,
             estado_efetivo,
         )
-        if resultado_sync.dry_run:
-            st.info(resumo_sync)
-        else:
-            st.success(resumo_sync)
-
         rec = resultado_sync.reconciliacao
         eh_dry_run = resultado_sync.dry_run
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            st.metric(
-                "A alterar" if eh_dry_run else "Reconciliadas",
-                f"{rec.atualizadas}/{rec.total_fichas}",
-            )
-        with c2:
-            st.metric(
-                "A criar" if eh_dry_run else "Novas criadas",
-                resultado_sync.novas_criadas,
-            )
-        with c3:
-            st.metric("Calibre", rec.matches_calibre)
-        with c4:
-            st.metric("Zotero", rec.matches_zotero)
-
         acao_alt = "Seria alterada" if eh_dry_run else "Alterada"
         acao_cri = "Seria criada" if eh_dry_run else "Criada"
         itens_detalhe = [
@@ -659,6 +735,42 @@ with tab_obras:
             {"Ação": acao_cri, "Ficheiro": nome}
             for nome in resultado_sync.fichas_criadas
         ]
+        _obter_session_state()["ultimo_resultado_obras"] = {
+            "resumo": resumo_sync,
+            "dry_run": eh_dry_run,
+            "atualizadas": rec.atualizadas,
+            "total_fichas": rec.total_fichas,
+            "novas_criadas": resultado_sync.novas_criadas,
+            "matches_calibre": rec.matches_calibre,
+            "matches_zotero": rec.matches_zotero,
+            "itens_detalhe": itens_detalhe,
+        }
+
+    dados_sync = _obter_session_state().get("ultimo_resultado_obras")
+    if dados_sync:
+        eh_dry_run = dados_sync["dry_run"]
+        if eh_dry_run:
+            st.info(dados_sync["resumo"])
+        else:
+            st.success(dados_sync["resumo"])
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric(
+                "A alterar" if eh_dry_run else "Reconciliadas",
+                f"{dados_sync['atualizadas']}/{dados_sync['total_fichas']}",
+            )
+        with c2:
+            st.metric(
+                "A criar" if eh_dry_run else "Novas criadas",
+                dados_sync["novas_criadas"],
+            )
+        with c3:
+            st.metric("Calibre", dados_sync["matches_calibre"])
+        with c4:
+            st.metric("Zotero", dados_sync["matches_zotero"])
+
+        itens_detalhe = dados_sync["itens_detalhe"]
         titulo_expander = (
             "Detalhes das alterações simuladas (dry-run)"
             if eh_dry_run
@@ -675,19 +787,55 @@ with tab_obras:
                 )
 
 # ------------------------------------------------------------------------------
-# ABA 3: REVISÃO DE CANONICALIZAÇÃO (revisao.md)
+# ABA 4: REVISÃO DE CANONICALIZAÇÃO (revisao.md)
 # ------------------------------------------------------------------------------
 with tab_revisao:
-    _, _, revisao_path = _resolver_caminhos_canonicalizacao(vault_path)
+    aliases_path, decisoes_path, revisao_path = _resolver_caminhos_canonicalizacao(vault_path)
     caminho_rev = Path(revisao_path)
     st.caption(f"Ficheiro monitorizado: `{caminho_rev.resolve()}`")
 
-    if st.button("🔄 Atualizar lista de revisão"):
+    if st.button("🔄 Atualizar lista de revisão", key="atualizar_lista_revisao_btn"):
         st.rerun()
 
     if caminho_rev.exists():
+        itens_rev = ler_itens_revisao(caminho_rev)
         conteudo_rev = caminho_rev.read_text(encoding="utf-8").strip()
-        if conteudo_rev:
+        if itens_rev:
+            st.caption(
+                f"{len(itens_rev)} par(es) ambíguo(s) pendente(s). "
+                "Aprovar grava em `aliases.yaml`; manter separado regista como entidade distinta."
+            )
+            for idx, item in enumerate(itens_rev):
+                with _container_seguro(border=True):
+                    col_txt, col_ok, col_sep = st.columns([3.2, 1.1, 1.2])
+                    with col_txt:
+                        st.markdown(f"**{item.tipo}**: `{item.raw}` → `{item.canonical}`")
+                        if item.score is not None:
+                            st.caption(f"Score: {item.score} | Método: {item.metodo}")
+                    with col_ok:
+                        if st.button(
+                            "✅ Aprovar fusão",
+                            key=f"rev_aprovar_{idx}_{item.tipo}_{item.raw}",
+                            width="stretch",
+                        ):
+                            resolver_item_revisao(
+                                aliases_path, decisoes_path, caminho_rev, item, acao="aprovar"
+                            )
+                            st.rerun()
+                    with col_sep:
+                        if st.button(
+                            "❌ Manter separado",
+                            key=f"rev_rejeitar_{idx}_{item.tipo}_{item.raw}",
+                            width="stretch",
+                        ):
+                            resolver_item_revisao(
+                                aliases_path, decisoes_path, caminho_rev, item, acao="rejeitar"
+                            )
+                            st.rerun()
+
+            with st.expander("Ver revisao.md bruto", expanded=False):
+                st.markdown(conteudo_rev)
+        elif conteudo_rev:
             st.markdown(conteudo_rev)
         else:
             st.success("✓ `revisao.md` está vazio — não existem pares ambíguos pendentes.")

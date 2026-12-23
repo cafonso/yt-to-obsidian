@@ -1,13 +1,52 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 import http.client
 import logging
 from pathlib import Path
 import re
+from typing import Callable, Iterator, Optional
 import urllib.error
 import urllib.request
 import json
 from datetime import datetime
 
 import config
+
+_PROGRESSO_CALLBACK: ContextVar[Optional[Callable[[str], None]]] = ContextVar(
+    "yt_obsidian_progresso_callback",
+    default=None,
+)
+
+
+@contextmanager
+def capturar_progresso(callback: Optional[Callable[[str], None]]) -> Iterator[None]:
+    """Associa um callback de progresso ao contexto atual (isolado por thread/sessão)."""
+    if callback is None:
+        yield
+        return
+    token = _PROGRESSO_CALLBACK.set(callback)
+    try:
+        yield
+    finally:
+        _PROGRESSO_CALLBACK.reset(token)
+
+
+def emitir_progresso(mensagem: str, nivel: int = logging.INFO) -> None:
+    """Emite uma mensagem de progresso para o callback ativo ou stdout, gravando no log em ficheiro."""
+    cb = _PROGRESSO_CALLBACK.get()
+    if cb is not None:
+        cb(mensagem)
+    else:
+        print(mensagem, flush=True)
+
+    logger = logging.getLogger("yt_obsidian")
+    for handler in logger.handlers:
+        if isinstance(handler, logging.FileHandler):
+            if nivel >= handler.level and nivel >= logger.level:
+                record = logger.makeRecord(
+                    logger.name, nivel, "", 0, mensagem.strip("\r\n"), (), None
+                )
+                handler.handle(record)
 
 
 def validar_cofre(pasta_cofre: str | Path) -> Path:

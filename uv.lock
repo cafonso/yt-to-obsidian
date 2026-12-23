@@ -2489,9 +2489,6 @@ dependencies = [
 audio = [
     { name = "faster-whisper" },
 ]
-ui = [
-    { name = "streamlit" },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -2510,7 +2507,6 @@ requires-dist = [
     { name = "rapidfuzz", specifier = ">=3.0.0" },
     { name = "starlette", specifier = ">=1.10.0" },
     { name = "streamlit", specifier = ">=1.67.0" },
-    { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.35.0" },
     { name = "youtube-transcript-api", specifier = ">=0.6.0" },
     { name = "yt-dlp", specifier = ">=2024.10.0" },
 ]
