@@ -116,14 +116,32 @@ def _extrair_marcador_sequencia(texto: str) -> Optional[str]:
     return None
 
 
+_CHARS_CONTROLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CHARS_INVALIDOS_WINDOWS_RE = re.compile(r'[<>:"/\\|?*]')
+_CHARS_COLCHETES_OBSIDIAN_RE = re.compile(r"[\[\]]")
+
+
+def _sanitizar_nome_obsidian(texto: str) -> str:
+    """Normaliza caracteres inválidos no Windows e os que quebram `[[wikilinks]]` no Obsidian."""
+    limpo = _CHARS_CONTROLE_RE.sub("", texto or "")
+    limpo = _CHARS_INVALIDOS_WINDOWS_RE.sub("", limpo)
+    # Colchetes quebram [[wikilinks]] no Obsidian: substituir por separador legível.
+    limpo = _CHARS_COLCHETES_OBSIDIAN_RE.sub(" - ", limpo)
+    # `#` cria âncora de cabeçalho e `^`/`~` são sintaxe especial no Obsidian.
+    limpo = limpo.replace("#", "").replace("^", "-").replace("~", "-")
+    limpo = re.sub(r"\s+", " ", limpo).strip()
+    limpo = re.sub(r"\s+-(?:\s+-)+\s+", " - ", limpo)
+    limpo = re.sub(r"^(?:-\s+)+|(?:\s+-)+$", "", limpo).strip()
+    return limpo.rstrip(" .")
+
+
 def _finalizar_nome_ficheiro(candidato: str, limite: int = 120) -> str:
     """Aplica sanitização final, reservados do Windows e limite máximo de caracteres."""
-    limpo = re.sub(r'[<>:"/\\|?*]', "", candidato or "")
-    limpo = re.sub(r"\s+", " ", limpo).strip()
-    limpo = limpo.rstrip(" .")
+    limpo = _sanitizar_nome_obsidian(candidato)
     if limpo.upper() in _RESERVADOS_WINDOWS:
         limpo = f"_{limpo}"
     limpo = (limpo[:limite]).rstrip(" .")
+    limpo = re.sub(r"(?:\s+-)+$", "", limpo).rstrip(" .")
     return limpo or "Nota"
 
 _URL_COM_TIL_RE = re.compile(r"(?:https?://|calibre://)\S*~\S*", re.IGNORECASE)
@@ -150,17 +168,12 @@ def _sanitizar_til_conteudo(conteudo: str) -> str:
 
 def limpar_nome_ficheiro(nome: str, limite: int = 120) -> str:
     """
-    Remove caracteres inválidos e normaliza nomes de ficheiros no Windows e Obsidian.
+    Remove caracteres inválidos e normaliza nomes de ficheiros no Windows e Obsidian
+    (incluindo `[`, `]`, `#`, `^`, `|` e `~` que quebram `[[wikilinks]]`).
     Quando o nome excede `limite` caracteres, preserva marcadores de capítulo/parte/episódio
     (ex.: 'Cap. 4', 'Parte 2', 'Ep. 7') sem recorrer a '#'.
     """
-    
-    
-    
-    nome_limpo = re.sub(r'[<>:"/\\|?*]', "", nome or "")
-    nome_limpo = (nome_limpo or "").replace("~", "-")
-    nome_limpo = re.sub(r"\s+", " ", nome_limpo).strip()
-    nome_limpo = nome_limpo.rstrip(" .")
+    nome_limpo = _sanitizar_nome_obsidian(nome)
 
     if not nome_limpo:
         return "Nota"

@@ -135,6 +135,17 @@ def test_limpar_nome_ficheiro_pontos_finais_e_reservados_windows():
     assert not limpo.endswith(".")
 
 
+def test_limpar_nome_ficheiro_sanitiza_caracteres_obsidian():
+    assert vw.limpar_nome_ficheiro("xxxx [qualquer coisa]") == "xxxx - qualquer coisa"
+    assert vw.limpar_nome_ficheiro("[AI] Open Source [2026]") == "AI - Open Source - 2026"
+    assert vw.limpar_nome_ficheiro("A [B] [C]") == "A - B - C"
+    assert vw.limpar_nome_ficheiro("[[Nota]]") == "Nota"
+    assert vw.limpar_nome_ficheiro("Capítulo #3") == "Capítulo 3"
+    assert vw.limpar_nome_ficheiro("Bloco ^123") == "Bloco -123"
+    assert vw.limpar_nome_ficheiro("Aula~1") == "Aula-1"
+    assert vw.limpar_nome_ficheiro("Teste\x00\x1fFim") == "TesteFim"
+
+
 def test_yaml_listas_e_sanitizacao_sem_listas_aninhadas(temp_vault: Path):
     writer = ObsidianVaultWriter(str(temp_vault), validar_links=False)
 
