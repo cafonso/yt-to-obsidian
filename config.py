@@ -184,7 +184,7 @@ def carregar_config(
         log_level=fonte.get("LOG_LEVEL", "INFO"),
         modelo_gemini=fonte.get("GEMINI_MODEL", "gemini-3.6-flash"),
         fallback_model=fonte.get("FALLBACK_MODEL", "gemini-3.5-flash-lite"),
-        modelo_scout=fonte.get("MODELO_SCOUT", "gemini-2.5-flash-lite"),
+        modelo_scout=fonte.get("MODELO_SCOUT", "gemini-3.5-flash-lite"),
         groq_api_key=groq_api_key,
         groq_model=fonte.get("GROQ_MODEL", "openai/gpt-oss-120b"),
         groq_ativo=bool(groq_api_key),
