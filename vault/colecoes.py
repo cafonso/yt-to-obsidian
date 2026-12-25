@@ -4,7 +4,7 @@ import datetime
 import logging
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, cast
 
 from models import ColecaoMOC, ItemColecao
 from vault.core import (
@@ -55,7 +55,7 @@ def construir_colecao_moc(
 
     return ColecaoMOC(
         colecao_id=str(dados_playlist.get("colecao_id") or nome_efetivo),
-        tipo_colecao=tipo_colecao,
+        tipo_colecao=cast(Literal["playlist", "disciplina", "serie"], tipo_colecao),
         nome=nome_efetivo,
         codigo_pasta=(codigo_pasta or "").strip() or None,
         prefixo_item=(prefixo_item or "").strip() or None,

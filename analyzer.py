@@ -349,7 +349,7 @@ DESCRIÇÃO ORIGINAL DO VÍDEO (RECURSOS, LINKS E TIMESTAMPS):
             try:
                 response = self._chamar_com_fallback(self.model_name, conteudos, config_obj)
             finally:
-                if arquivo_google:
+                if arquivo_google and arquivo_google.name:
                     try:
                         self.client.files.delete(name=arquivo_google.name)
                     except Exception:

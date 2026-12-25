@@ -12,9 +12,11 @@ from llm_cliente import QuotaExhaustedError
 from models import AgendaScout, PalestraAnalise, SessaoScout
 
 try:
-    from google.genai import types
+    from google.genai import types as _genai_types
 except ImportError:  # pragma: no cover
-    types = Any  # type: ignore[misc,assignment]
+    _genai_types = None
+
+types: Any = _genai_types
 
 
 def preparar_contexto_scout(dados_video: Dict[str, Any]) -> str:

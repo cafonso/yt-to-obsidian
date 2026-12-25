@@ -337,16 +337,16 @@ class Canonicalizer:
             else:
                 restritos = candidatos
 
-            match = process.extractOne(nome, restritos, scorer=fuzz.token_sort_ratio)
-            if match:
-                candidato, score, _ = match
-                if score >= self.threshold_fusao_auto:
-                    return candidato, Decisao(tipo, nome, candidato, "fuzzy", int(score))
-                if score >= self.threshold_revisao:
-                    d = Decisao(tipo, nome, candidato, "fuzzy", int(score), incerto=True)
-                    self._revisao.append(d)
-                    # Não funde automaticamente — devolve o raw como canónico próprio
-                    return nome, Decisao(tipo, nome, nome, "fallback")
+            candidato, score, _ = process.extractOne(
+                nome, restritos, scorer=fuzz.token_sort_ratio
+            )
+            if score >= self.threshold_fusao_auto:
+                return candidato, Decisao(tipo, nome, candidato, "fuzzy", int(score))
+            if score >= self.threshold_revisao:
+                d = Decisao(tipo, nome, candidato, "fuzzy", int(score), incerto=True)
+                self._revisao.append(d)
+                # Não funde automaticamente — devolve o raw como canónico próprio
+                return nome, Decisao(tipo, nome, nome, "fallback")
                     
                
 

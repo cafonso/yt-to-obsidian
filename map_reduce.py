@@ -12,9 +12,11 @@ from llm_cliente import QuotaExhaustedError
 from models import AnaliseVideo, SegmentoAnalise, SinteseGlobal
 
 try:
-    from google.genai import types
+    from google.genai import types as _genai_types
 except ImportError:  # pragma: no cover
-    types = Any  # type: ignore[misc,assignment]
+    _genai_types = None
+
+types: Any = _genai_types
 
 
 def fatiar_transcricao(
@@ -286,7 +288,9 @@ Responde estritamente de acordo com o esquema JSON fornecido.
     sintese = analyzer.cache.obter(chave_sintese, SinteseGlobal, ignorar_leitura=forcar)
     if sintese is not None:
         print("    ⚡ Cache hit na síntese global do vídeo longo.", flush=True)
-        titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo")
+        titulo_sugerido = str(
+            sintese.titulo_sugerido or dados_video.get("titulo") or "Vídeo sem título"
+        )
         resumo_executivo = sintese.resumo_executivo
         takeaways_principais = sintese.takeaways_principais
     else:
@@ -306,7 +310,9 @@ Responde estritamente de acordo com o esquema JSON fornecido.
                 sintese,
                 meta={"etapa": "sintese_global", "modelo": analyzer.model_name},
             )
-            titulo_sugerido = sintese.titulo_sugerido or dados_video.get("titulo") or "Vídeo sem título"
+            titulo_sugerido = str(
+                sintese.titulo_sugerido or dados_video.get("titulo") or "Vídeo sem título"
+            )
             resumo_executivo = sintese.resumo_executivo
             takeaways_principais = sintese.takeaways_principais
         except Exception as e_sintese:
@@ -314,7 +320,7 @@ Responde estritamente de acordo com o esquema JSON fornecido.
                 f"    ⚠️ Síntese global falhou ({e_sintese}). A gerar consolidação local a partir dos blocos...",
                 flush=True,
             )
-            titulo_sugerido = dados_video.get("titulo") or "Vídeo sem título"
+            titulo_sugerido = str(dados_video.get("titulo") or "Vídeo sem título")
             resumo_executivo = "\n\n".join(seg.resumo_bloco for seg in segmentos_analisados if seg.resumo_bloco)
             takeaways_principais = (
                 desduplicar_strings_fn(takeaways_fallback)[:10]

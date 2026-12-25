@@ -37,3 +37,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-v -p no:cacheprovider"   # opcional: desativa o cache do pytest (não o de bytecode)
 
+[tool.ty.src]
+exclude = ["tests", "som-para-txt.py", ".venv"]
+
+

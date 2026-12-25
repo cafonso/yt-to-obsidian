@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
 import config
@@ -362,7 +362,7 @@ def _processar_um_video_impl(
             emitir_progresso(f"    ✓ Sessões/Capítulos: {len(analise.capitulos)}")
 
         emitir_progresso("3/3 📁 A gerar teia de notas no Obsidian Vault...")
-        kwargs_salvar = {}
+        kwargs_salvar: dict[str, Any] = {}
         if pasta_destino is not None:
             kwargs_salvar["pasta_destino"] = pasta_destino
         if nome_nota is not None:

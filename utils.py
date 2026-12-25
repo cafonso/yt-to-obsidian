@@ -4,7 +4,7 @@ import http.client
 import logging
 from pathlib import Path
 import re
-from typing import Callable, Iterator, Optional
+from typing import Callable, Generator, Optional
 import urllib.error
 import urllib.request
 import json
@@ -19,7 +19,7 @@ _PROGRESSO_CALLBACK: ContextVar[Optional[Callable[[str], None]]] = ContextVar(
 
 
 @contextmanager
-def capturar_progresso(callback: Optional[Callable[[str], None]]) -> Iterator[None]:
+def capturar_progresso(callback: Optional[Callable[[str], None]]) -> Generator[None, None, None]:
     """Associa um callback de progresso ao contexto atual (isolado por thread/sessão)."""
     if callback is None:
         yield
