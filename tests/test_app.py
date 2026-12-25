@@ -1,6 +1,8 @@
+"""Testes base de integração do histórico e propagação do cofre na UI multipágina."""
+
+from __future__ import annotations
+
 import inspect
-import runpy
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,116 +10,10 @@ import pytest
 
 from main import _resolver_caminho_historico, carregar_historico
 
+AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
 
-class _DummyCtx:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-
-class _FakeStreamlit:
-    """Stub mínimo do Streamlit para executar app.py em testes sem servidor UI."""
-
-    def __init__(self, vault_dir: Path, urls_input: str = "", clicar_iniciar: bool = False):
-        self.vault_dir = str(vault_dir)
-        self.urls_input = urls_input
-        self.clicar_iniciar = clicar_iniciar
-        self.sidebar = _DummyCtx()
-        self.infos = []
-        self.successes = []
-        self.warnings = []
-        self.errors = []
-        self.dataframes = []
-
-    def set_page_config(self, **kwargs):
-        pass
-
-    def header(self, *args, **kwargs):
-        pass
-
-    def title(self, *args, **kwargs):
-        pass
-
-    def subheader(self, *args, **kwargs):
-        pass
-
-    def caption(self, *args, **kwargs):
-        pass
-
-    def divider(self):
-        pass
-
-    def markdown(self, *args, **kwargs):
-        pass
-
-    def metric(self, *args, **kwargs):
-        pass
-
-    def text_input(self, label, value="", **kwargs):
-        if "Vault" in label:
-            return self.vault_dir
-        return value
-
-    def date_input(self, label, value=None, **kwargs):
-        return value
-
-    def selectbox(self, label, options, index=0, **kwargs):
-        return options[index]
-
-    def checkbox(self, label, value=False, **kwargs):
-        return value
-
-    def number_input(self, label, value=0, **kwargs):
-        return value
-
-    def expander(self, label, **kwargs):
-        return _DummyCtx()
-
-    def text_area(self, label, **kwargs):
-        return self.urls_input
-
-    def columns(self, spec):
-        n = len(spec) if isinstance(spec, (list, tuple)) else int(spec)
-        return [_DummyCtx() for _ in range(n)]
-
-    def tabs(self, labels):
-        return [_DummyCtx() for _ in labels]
-
-    def button(self, label, **kwargs):
-        if "Iniciar" in label:
-            return self.clicar_iniciar
-        return False
-
-    def progress(self, *args, **kwargs):
-        return SimpleNamespace(progress=lambda *a, **k: None)
-
-    def empty(self):
-        return SimpleNamespace(
-            code=lambda *a, **k: None,
-            info=lambda msg: self.infos.append(msg),
-            success=lambda msg: self.successes.append(msg),
-            warning=lambda msg: self.warnings.append(msg),
-        )
-
-    def info(self, msg):
-        self.infos.append(msg)
-
-    def success(self, msg):
-        self.successes.append(msg)
-
-    def warning(self, msg):
-        self.warnings.append(msg)
-
-    def error(self, msg):
-        self.errors.append(msg)
-
-    def dataframe(self, data, **kwargs):
-        self.dataframes.append(data)
-
-    def rerun(self):
-        pass
+ROOT_DIR = Path(__file__).resolve().parent.parent
+APP_PATH = str(ROOT_DIR / "app.py")
 
 
 def test_carregar_historico_exige_caminho():
@@ -127,11 +23,10 @@ def test_carregar_historico_exige_caminho():
         carregar_historico()
 
 
-def test_app_usa_vault_path_da_sidebar_em_todas_as_abas(tmp_path: Path, monkeypatch):
+def test_app_usa_vault_path_da_configuracao_em_todas_as_paginas(tmp_path: Path, monkeypatch):
     vault_custom = tmp_path / "VaultCustom"
     vault_custom.mkdir()
 
-    # Prepara um ficheiro de histórico no cofre customizado
     hist_path = _resolver_caminho_historico(str(vault_custom))
     hist_path.parent.mkdir(parents=True, exist_ok=True)
     hist_path.write_text(
@@ -139,45 +34,56 @@ def test_app_usa_vault_path_da_sidebar_em_todas_as_abas(tmp_path: Path, monkeypa
         encoding="utf-8",
     )
 
-    fake_st = _FakeStreamlit(
-        vault_dir=vault_custom,
-        urls_input="https://www.youtube.com/watch?v=abc123def45",
-        clicar_iniciar=True,
-    )
-    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
-
-    chamadas_processar = []
-
-    def fake_processar_um_video(**kwargs):
-        chamadas_processar.append(kwargs)
-        return True
+    chamadas_processar: list[dict] = []
+    vault_passado_ao_analyzer: list[object] = []
 
     import analyzer as analyzer_mod
     import extrator as extrator_mod
+    import servicos as servicos_mod
+    import vault_writer as vw_mod
 
-    vault_passado_ao_analyzer = []
+    monkeypatch.setattr(servicos_mod, "resolver_catalogo_zotero", lambda: None)
+    monkeypatch.setattr(
+        servicos_mod,
+        "processar_um_video",
+        lambda **kwargs: chamadas_processar.append(kwargs) or True,
+    )
+    monkeypatch.setattr(extrator_mod, "YouTubeExtractor", lambda: SimpleNamespace())
 
-    def fake_video_analyzer(vault_path=None, **kwargs):
+    def _fake_analyzer(vault_path=None, **kwargs):
         vault_passado_ao_analyzer.append(vault_path)
         return SimpleNamespace(estado_pipeline=SimpleNamespace(carregar=lambda _d: None))
 
-    import servicos as servicos_mod
+    monkeypatch.setattr(analyzer_mod, "VideoAnalyzer", _fake_analyzer)
+    monkeypatch.setattr(vw_mod, "ObsidianVaultWriter", lambda *a, **kw: SimpleNamespace())
 
-    monkeypatch.setattr(servicos_mod, "processar_um_video", fake_processar_um_video)
-    monkeypatch.setattr(extrator_mod, "YouTubeExtractor", lambda: object())
-    monkeypatch.setattr(analyzer_mod, "VideoAnalyzer", fake_video_analyzer)
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
 
-    app_file = Path(__file__).resolve().parent.parent / "app.py"
-    runpy.run_path(str(app_file), run_name="__main__")
+    # 1. Define o cofre customizado na página de Configuração
+    at.switch_page("app_pages/configuracao.py").run()
+    assert not at.exception
+    at.text_input(key="cfg_vault_path_input").set_value(str(vault_custom)).run()
+    assert not at.exception
 
-    # 1. Verifica se VideoAnalyzer recebeu o vault_path da sidebar
+    # 2. Volta à página de Vídeos e processa 1 URL
+    at.switch_page("app_pages/videos.py").run()
+    assert not at.exception
+    at.text_area(key="videos_urls_input").set_value(
+        "https://www.youtube.com/watch?v=abc123def45"
+    )
+    at.button(key="videos_iniciar_btn").click().run()
+    assert not at.exception
+
     assert len(vault_passado_ao_analyzer) == 1
     assert str(vault_passado_ao_analyzer[0]) == str(vault_custom)
-
-    # 2. Verifica se processar_um_video recebeu o vault_path da sidebar
     assert len(chamadas_processar) == 1
     assert chamadas_processar[0]["vault_path"] == str(vault_custom)
 
-    # 3. Verifica se a aba Histórico carregou o registo do cofre customizado sem TypeError
-    assert len(fake_st.dataframes) == 1
-    assert fake_st.dataframes[0][0]["ID"] == "abc123def45"
+    # 3. Confirma que a página Histórico lê o cofre customizado
+    at.switch_page("app_pages/historico.py").run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    df = at.dataframe[0].value
+    assert "abc123def45" in list(df["ID"])

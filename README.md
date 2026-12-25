@@ -369,19 +369,28 @@ Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*)
 uv run streamlit run app.py
 ```
 
-Na barra lateral defines o cofre, a biblioteca Calibre, a data de leitura, o modo de processamento (`Automático`, `--split` ou `--unico`), `--forcar`, validação de links, a **profundidade das citações** e o botão **🕸️ Atualizar cadeias de citações**. A área principal está organizada em 5 abas:
-1. **▶️ Processar Vídeos:** colar um ou vários URLs individuais (com opção de **Seguir fio do mesmo canal**) e logs em tempo real.
-2. **📚 Coleções / Playlists:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental com todas as opções acima.
-3. **📖 Sincronizar Obras:** executar a reconciliação com Calibre/Zotero (com modo `dry-run` e tabela de fichas alteradas/criadas).
-4. **🔍 Revisão de Canonicalização:** consultar `.canonicalizacao/revisao.md` para confirmar pares de entidades ambíguos.
-5. **🗂️ Histórico:** visualizar todos os vídeos e conferências já integrados no cofre.
+A interface usa navegação no topo (`st.navigation`) sem barra lateral fixa, organizada em 5 páginas dedicadas (tema claro/escuro em `.streamlit/config.toml`):
+1. **Vídeos:** colar um ou vários URLs individuais (com opção de **Seguir fio de vídeos citados do mesmo canal**) e acompanhamento de progresso/logs em `st.status`.
+2. **Coleções:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental, com personalização recolhida por omissão.
+3. **Manutenção:** seletor de tarefa para **Sincronizar obras** (Calibre/Zotero, com simulação e tabela de alterações), **Cadeias de citações** e **Revisão de entidades** (`revisao.md`).
+4. **Histórico:** consultar, pesquisar e filtrar todos os vídeos e conferências já integrados no cofre.
+5. **Configuração:** definir o caminho do cofre Obsidian (com validação imediata), biblioteca Calibre, opções globais de processamento (modo conferência/único, reprocessamento, validação de links, data do diário e profundidade das citações) e estado das integrações (Zotero, Calibre e modelos LLM).
 
 ## 🏗️ Arquitetura
 
 ```
 .
+├── .streamlit/
+│   └── config.toml               # Tema dual claro/escuro e espaçamento nativo Streamlit
 ├── analyzer.py                   # Análise com Gemini + fallback Groq/DIT.ai (Map-Reduce, Scout)
-├── app.py                        # Interface Streamlit
+├── app.py                        # Ponto de entrada da interface Streamlit (navegação no topo)
+├── app_pages/
+│   ├── videos.py                 # Página de processamento de vídeos individuais e fios
+│   ├── colecoes.py               # Página de playlists, disciplinas e séries
+│   ├── manutencao.py             # Página de sincronização de obras, cadeias e revisão
+│   ├── historico.py              # Página de consulta e pesquisa do histórico
+│   └── configuracao.py           # Página de cofre, opções globais e estado das integrações
+├── ui_shared.py                  # Estado partilhado, validação de cofre e helpers da UI
 ├── cache_local.py                # Cache de respostas LLM + estado do pipeline
 ├── calibre_catalogo.py           # Leitura e cache do catálogo Calibre
 ├── calibre_enriquecimento.py     # Enriquecimento de obras com Calibre

@@ -162,3 +162,34 @@ def test_processar_um_video_scout_nao_conferencia_segue_pipeline_normal(tmp_path
         "2026-11-23",
         registar_diario=True,
     )
+
+
+# --- 5. --seguir-fio com retorno None não rebenta ---------------------------
+
+def test_main_seguir_fio_estado_none_nao_falha(tmp_path, monkeypatch, capsys):
+    import sys
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "main.py",
+            "https://www.youtube.com/watch?v=abc12345678",
+            "--seguir-fio",
+            "--vault",
+            str(tmp_path),
+            "--no-playlist",
+        ],
+    )
+    monkeypatch.setattr(main, "configurar_logging", lambda _vp: main.logger)
+    monkeypatch.setattr(main, "_criar_cache_local", lambda *a, **kw: MagicMock())
+    monkeypatch.setattr(main, "YouTubeExtractor", lambda: MagicMock())
+    monkeypatch.setattr(main, "VideoAnalyzer", lambda *a, **kw: MagicMock())
+    monkeypatch.setattr(main, "_resolver_catalogo_zotero", lambda: None)
+    monkeypatch.setattr(main, "ObsidianVaultWriter", lambda *a, **kw: MagicMock())
+    monkeypatch.setattr(main, "processar_fio_mesmo_canal", lambda *a, **kw: None)
+
+    main.main()
+
+    saida = capsys.readouterr().out
+    assert "Fio interrompido antes de gravar estado inicial" in saida

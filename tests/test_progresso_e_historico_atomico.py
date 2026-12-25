@@ -3,8 +3,6 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from llm_cliente import executar_com_fallback
 from servicos import carregar_historico, gravar_historico
 from utils import capturar_progresso, emitir_progresso
@@ -89,21 +87,13 @@ def test_llm_cliente_emite_progresso_via_callback_sem_poluir_stdout(capsys):
     assert any("A tentar Groq" in m for m in mensagens)
 
 
-def test_streamlit_log_stream_buffering_por_linha(monkeypatch):
-    import sys
-    from contextlib import nullcontext
+def test_streamlit_log_stream_buffering_por_linha():
+    from ui_shared import StreamlitLogStream
 
-    # Importa apenas a classe StreamlitLogStream com stub mínimo se ainda não carregada
     renders: list[str] = []
     placeholder = SimpleNamespace(code=lambda txt, language="text": renders.append(txt))
 
-    if "app" in sys.modules:
-        cls = sys.modules["app"].StreamlitLogStream
-    else:
-        import app as app_mod
-        cls = app_mod.StreamlitLogStream
-
-    stream = cls(placeholder, max_linhas=3)
+    stream = StreamlitLogStream(placeholder, max_linhas=3)
     stream.write("parte 1 ")
     assert renders == []  # não re-renderiza antes de completar a linha
     stream.write("parte 2\n")

@@ -1,0 +1,240 @@
+"""Estado partilhado e utilitários comuns da interface Streamlit."""
+
+from __future__ import annotations
+
+import datetime
+import inspect
+import io
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import streamlit as st
+
+import config
+from servicos import resolver_catalogo_zotero as _resolver_catalogo_zotero
+from vault_writer import ObsidianVaultWriter
+
+if TYPE_CHECKING:
+    from zotero_catalogo import CatalogoZotero
+
+OPCAO_CALIBRE_OUTRO = "Outro caminho..."
+
+MODOS_CONFERENCIA: dict[str, str | None] = {
+    "Automático": None,
+    "Conferência": "split",
+    "Nota única": "unico",
+}
+
+
+@st.cache_resource(show_spinner=False)
+def obter_catalogo_zotero_app() -> CatalogoZotero | None:
+    return _resolver_catalogo_zotero()
+
+
+def limpar_cache_zotero_app() -> None:
+    obter_catalogo_zotero_app.clear()
+
+
+def opcoes_calibre_labels() -> list[str]:
+    opcoes = [
+        f"{bib.nome} ({bib.caminho})"
+        for bib in config.BIBLIOTECAS_CALIBRE_CONHECIDAS
+    ]
+    opcoes.append(OPCAO_CALIBRE_OUTRO)
+    return opcoes
+
+
+def inicializar_estado_app() -> None:
+    """Garante que todas as chaves de configuração partilhadas existem em `st.session_state`."""
+    defaults: dict[str, Any] = {
+        "cfg_vault_path": str(config.DEFAULT_VAULT_PATH),
+        "cfg_calibre_escolha": opcoes_calibre_labels()[0],
+        "cfg_calibre_custom_path": (
+            str(config.BIBLIOTECA_CALIBRE_PADRAO.caminho)
+            if config.BIBLIOTECA_CALIBRE_PADRAO
+            else ""
+        ),
+        "cfg_data_leitura": datetime.date.today(),
+        "cfg_modo_conferencia_label": "Automático",
+        "cfg_forcar": False,
+        "cfg_validar_links": True,
+        "cfg_profundidade_citacoes": config.PROFUNDIDADE_CITACOES_PADRAO,
+    }
+    for chave, valor in defaults.items():
+        if chave not in st.session_state:
+            st.session_state[chave] = valor
+
+
+def obter_vault_path() -> str:
+    inicializar_estado_app()
+    return str(st.session_state["cfg_vault_path"])
+
+
+def obter_data_leitura() -> datetime.date:
+    inicializar_estado_app()
+    val = st.session_state["cfg_data_leitura"]
+    return val if isinstance(val, datetime.date) else datetime.date.today()
+
+
+def obter_modo_conferencia() -> str | None:
+    inicializar_estado_app()
+    label = st.session_state.get("cfg_modo_conferencia_label", "Automático")
+    return MODOS_CONFERENCIA.get(label, None)
+
+
+def obter_biblioteca_calibre() -> config.BibliotecaCalibreConfig | None:
+    inicializar_estado_app()
+    opcoes = opcoes_calibre_labels()
+    escolha = st.session_state.get("cfg_calibre_escolha", opcoes[0])
+    if escolha == OPCAO_CALIBRE_OUTRO:
+        caminho_custom = str(st.session_state.get("cfg_calibre_custom_path", "")).strip()
+        if caminho_custom:
+            caminho_cb = Path(caminho_custom)
+            nome_cb = caminho_cb.name or str(caminho_cb)
+            return config.BibliotecaCalibreConfig(
+                nome=nome_cb,
+                caminho=caminho_cb,
+                url_nome=nome_cb,
+            )
+        return config.BIBLIOTECA_CALIBRE_PADRAO
+    if escolha in opcoes:
+        idx = opcoes.index(escolha)
+        if idx < len(config.BIBLIOTECAS_CALIBRE_CONHECIDAS):
+            return config.BIBLIOTECAS_CALIBRE_CONHECIDAS[idx]
+    return config.BIBLIOTECA_CALIBRE_PADRAO
+
+
+def criar_vault_writer_app(
+    vault_path: str,
+    *,
+    validar_links: bool,
+    biblioteca_calibre: object,
+    catalogo_zotero: object | None,
+) -> ObsidianVaultWriter:
+    kwargs_writer: dict[str, Any] = {
+        "validar_links": validar_links,
+        "biblioteca_calibre": biblioteca_calibre,
+    }
+    if (
+        catalogo_zotero is not None
+        and "catalogo_zotero" in inspect.signature(ObsidianVaultWriter.__init__).parameters
+    ):
+        kwargs_writer["catalogo_zotero"] = catalogo_zotero
+    return ObsidianVaultWriter(vault_path, **kwargs_writer)
+
+
+def descrever_zotero(catalogo_zotero: object | None) -> tuple[bool, str]:
+    if catalogo_zotero is None:
+        return False, "Desativado ou indisponível"
+    total_itens = getattr(catalogo_zotero, "total_itens", None)
+    if total_itens is None:
+        entradas = getattr(catalogo_zotero, "entradas", None) or getattr(
+            catalogo_zotero, "itens", None
+        )
+        total_itens = len(entradas) if entradas is not None else None
+    if total_itens is not None:
+        return True, f"Ativo ({total_itens} itens)"
+    return True, "Ativo"
+
+
+def cofre_valido(vault_path: str | Path) -> bool:
+    """Verifica se o caminho do cofre Obsidian aponta para uma pasta existente."""
+    texto = str(vault_path).strip()
+    if not texto:
+        return False
+    p = Path(texto)
+    return p.exists() and p.is_dir()
+
+
+def validar_cofre_ou_erro(vault_path: str | Path) -> bool:
+    """Valida o cofre e apresenta uma mensagem de erro clara na UI se for inválido."""
+    if cofre_valido(vault_path):
+        return True
+    st.error(
+        f"Cofre Obsidian não encontrado: `{vault_path}`. Verifique o caminho em **Configuração**.",
+        icon=":material/error:",
+    )
+    return False
+
+
+def descrever_opcoes_nao_padrao() -> list[str]:
+    """Devolve etiquetas curtas para opções globais alteradas face aos valores por omissão."""
+    inicializar_estado_app()
+    ativas: list[str] = []
+    modo = str(st.session_state.get("cfg_modo_conferencia_label", "Automático"))
+    if modo != "Automático":
+        ativas.append(f"Modo: {modo}")
+    if bool(st.session_state.get("cfg_forcar", False)):
+        ativas.append("Reprocessar existentes")
+    if not bool(st.session_state.get("cfg_validar_links", True)):
+        ativas.append("Sem validação de links")
+    prof = int(st.session_state.get("cfg_profundidade_citacoes", config.PROFUNDIDADE_CITACOES_PADRAO))
+    if prof != config.PROFUNDIDADE_CITACOES_PADRAO:
+        ativas.append(f"Profundidade: {prof}")
+    data_leitura = obter_data_leitura()
+    if data_leitura != datetime.date.today():
+        ativas.append(f"Diário: {data_leitura.isoformat()}")
+    return ativas
+
+
+def render_resumo_cofre(*, mostrar_opcoes_processamento: bool = False) -> None:
+    """Mostra uma linha discreta com o cofre ativo e eventuais opções não-padrão."""
+    vault_str = obter_vault_path()
+    vault = Path(vault_str)
+    calibre = obter_biblioteca_calibre()
+    nome_calibre = calibre.nome if calibre else "desativado"
+    st.caption(f"Cofre: `{vault.name or vault}` · Calibre: `{nome_calibre}`")
+
+    if not cofre_valido(vault_str):
+        st.warning(
+            f"O cofre configurado (`{vault_str}`) não existe. Ajuste o caminho em **Configuração**.",
+            icon=":material/warning:",
+        )
+
+    if mostrar_opcoes_processamento:
+        opcoes_ativas = descrever_opcoes_nao_padrao()
+        if opcoes_ativas:
+            with st.container(horizontal=True):
+                for etiqueta in opcoes_ativas:
+                    st.badge(etiqueta, icon=":material/tune:", color="orange")
+
+
+class StreamlitLogStream(io.TextIOBase):
+    """Recebe eventos de progresso (e fallback de stdout) e atualiza o painel por linha."""
+
+    def __init__(self, placeholder: Any, max_linhas: int = 60):
+        self.placeholder = placeholder
+        self.max_linhas = max_linhas
+        self.buffer = ""
+        self._parcial = ""
+
+    def _renderizar(self) -> None:
+        linhas = self.buffer.splitlines()[-self.max_linhas:]
+        self.placeholder.code("\n".join(linhas), language="text")
+
+    def registar(self, mensagem: str) -> None:
+        """Recebe uma mensagem completa via callback de progresso e renderiza uma única vez."""
+        if not mensagem:
+            return
+        if self._parcial:
+            self.buffer += self._parcial + "\n"
+            self._parcial = ""
+        self.buffer += mensagem.rstrip("\r\n") + "\n"
+        self._renderizar()
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        self._parcial += text
+        if "\n" in self._parcial:
+            partes = self._parcial.split("\n")
+            self._parcial = partes.pop()
+            self.buffer += "\n".join(partes) + "\n"
+            self._renderizar()
+        return len(text)
+
+    def flush(self) -> None:
+        if self._parcial:
+            self.buffer += self._parcial + "\n"
+            self._parcial = ""
+            self._renderizar()

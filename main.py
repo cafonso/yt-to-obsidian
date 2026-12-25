@@ -1,4 +1,3 @@
-import os
 import sys
 import re
 import datetime
@@ -10,8 +9,8 @@ from typing import Optional
 from cache_local import CacheLocalLLM
 from lote_processamento import EstatisticasLote, executar_lote_videos
 from sincronizacao_obras_estado import (
-    descrever_ultima_sincronizacao,
-    resolver_caminho_estado_sincronizacao,
+    descrever_ultima_sincronizacao as descrever_ultima_sincronizacao,
+    resolver_caminho_estado_sincronizacao as resolver_caminho_estado_sincronizacao,
 )
 from vault.actualizar_fichas_obras import (
     DEFAULT_FALLBACK_DIAS,
@@ -557,11 +556,14 @@ def main() -> None:
                     modo_conferencia=modo_conf,
                     vault_path=str(vault_path),
                 )
-                print(
-                    f"✓ Fio concluído: {estado_fio.completed} | "
-                    f"Visitados: {len(estado_fio.visited)} | "
-                    f"Pendentes: {len(estado_fio.pending)}"
-                )
+                if estado_fio is not None:
+                    print(
+                        f"✓ Fio concluído: {estado_fio.completed} | "
+                        f"Visitados: {len(estado_fio.visited)} | "
+                        f"Pendentes: {len(estado_fio.pending)}"
+                    )
+                else:
+                    print("ℹ️ Fio interrompido antes de gravar estado inicial.")
             else:
                 processar_um_video(
                     args.url, extrator, analyzer, writer,

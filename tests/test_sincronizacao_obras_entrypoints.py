@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import runpy
 import sys
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
 
 import main
 from sincronizacao_obras_estado import (
@@ -178,41 +175,15 @@ def test_menu_interativo_opcao_10_sincroniza_e_cancela(monkeypatch, tmp_path: Pa
 
 
 def test_app_streamlit_sincronizar_obras_compacto(monkeypatch, tmp_path: Path):
-    calls: list[tuple[str, object]] = []
-    st_mod = ModuleType("streamlit")
-    st_mod.set_page_config = lambda **kw: None
-    st_mod.header = lambda msg: None
-    st_mod.subheader = lambda msg: None
-    st_mod.title = lambda msg: None
-    st_mod.caption = lambda msg: calls.append(("caption", msg))
-    st_mod.divider = lambda: None
-    st_mod.metric = lambda label, value: calls.append(("metric", (label, value)))
-    st_mod.dataframe = lambda data, **kw: calls.append(("dataframe", data))
-    st_mod.markdown = lambda md: None
-    st_mod.rerun = lambda: None
-    st_mod.sidebar = nullcontext()
-    st_mod.tabs = lambda labels: [nullcontext() for _ in labels]
-    st_mod.columns = lambda spec: [
-        nullcontext() for _ in (range(spec) if isinstance(spec, int) else spec)
-    ]
-    st_mod.expander = lambda label, **kw: (calls.append(("expander", (label, kw.get("expanded")))) or nullcontext())
-    st_mod.text_input = lambda label, value="", **kw: str(tmp_path) if "Vault" in label else value
-    st_mod.date_input = lambda label, value=None, **kw: value
-    st_mod.number_input = lambda label, value=0, **kw: value
-    st_mod.selectbox = lambda label, options, index=0, **kw: options[index]
-    st_mod.checkbox = lambda label, value=False, **kw: value
-    st_mod.text_area = lambda label, value="", **kw: ""
-    st_mod.button = lambda label, **kw: "Sincronizar obras" in label
-    st_mod.progress = lambda *a, **k: SimpleNamespace(progress=lambda *x, **y: None)
-    st_mod.empty = lambda: SimpleNamespace(code=lambda *a, **k: None, info=lambda m: None, success=lambda m: None, warning=lambda m: None)
-    st_mod.success = lambda msg: calls.append(("success", msg))
-    st_mod.info = lambda msg: calls.append(("info", msg))
-    st_mod.warning = lambda msg: None
-    st_mod.error = lambda msg: None
+    import pytest
 
-    monkeypatch.setitem(sys.modules, "streamlit", st_mod)
-    monkeypatch.setattr("main._resolver_catalogo_zotero", lambda: None)
-    monkeypatch.setattr("vault_writer.ObsidianVaultWriter", lambda *a, **k: object())
+    AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
+
+    import servicos as servicos_mod
+    import vault_writer as vw_mod
+
+    monkeypatch.setattr(servicos_mod, "resolver_catalogo_zotero", lambda: None)
+    monkeypatch.setattr(vw_mod, "ObsidianVaultWriter", lambda *a, **k: object())
 
     estado = tmp_path / "ultima_sincronizacao_obras.json"
     monkeypatch.setattr(
@@ -240,13 +211,30 @@ def test_app_streamlit_sincronizar_obras_compacto(monkeypatch, tmp_path: Path):
         ),
     )
 
-    runpy.run_path(str(Path(__file__).resolve().parent.parent / "app.py"), run_name="__main__")
+    app_path = str(Path(__file__).resolve().parent.parent / "app.py")
+    at = AppTest.from_file(app_path, default_timeout=15)
+    at.session_state["cfg_vault_path"] = str(tmp_path)
+    at.run()
+    at.switch_page("app_pages/manutencao.py").run()
+    assert not at.exception
 
-    assert any(k == "expander" and v[0] == "Opções de sincronização" and v[1] is True for k, v in calls)
-    assert any(k == "success" and "Reconciliadas: 1/5" in v for k, v in calls)
-    assert ("metric", ("Reconciliadas", "1/5")) in calls
-    assert ("metric", ("Novas criadas", 1)) in calls
-    assert ("metric", ("Calibre", 1)) in calls
-    assert ("metric", ("Zotero", 2)) in calls
-    assert any(k == "expander" and v[0] == "Detalhes de fichas alteradas e criadas" and v[1] is True for k, v in calls)
-    assert any(k == "dataframe" and len(v) == 2 for k, v in calls)
+    # Ecrã compacto: só a tarefa escolhida e opções avançadas recolhidas por omissão.
+    assert at.session_state["manutencao_tarefa_segmented"] == "obras"
+    assert any(e.label == "Opções avançadas" and not e.proto.expanded for e in at.expander)
+
+    at.toggle(key="obras_dry_run_toggle").set_value(False)
+    at.button(key="obras_sincronizar_btn").click().run()
+    assert not at.exception
+
+    assert any("Reconciliadas: 1/5" in s.value for s in at.success)
+    metricas = {m.label: m.value for m in at.metric}
+    assert metricas["Reconciliadas"] == "1/5"
+    assert metricas["Novas criadas"] == "1"
+    assert metricas["Calibre"] == "1"
+    assert metricas["Zotero"] == "2"
+    assert any(
+        e.label == "Detalhes de fichas alteradas e criadas" and e.proto.expanded
+        for e in at.expander
+    )
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 2

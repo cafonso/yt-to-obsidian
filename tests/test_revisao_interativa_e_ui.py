@@ -7,12 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from canonicalizer import (
-    ItemRevisao,
-    ler_itens_revisao,
-    remover_item_revisao,
-    resolver_item_revisao,
-)
+from canonicalizer import ler_itens_revisao, resolver_item_revisao
 
 AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -45,9 +40,9 @@ def test_ler_e_aprovar_item_revisao_grava_alias_e_decisao(tmp_path: Path):
     assert "Andrew Karpathy" in aliases["pessoa"]["Andrej Karpathy"]
 
     decisoes = [
-        json.loads(l)
-        for l in decisoes_path.read_text(encoding="utf-8").splitlines()
-        if l.strip()
+        json.loads(linha)
+        for linha in decisoes_path.read_text(encoding="utf-8").splitlines()
+        if linha.strip()
     ]
     assert any(
         d["raw"] == "Andrew Karpathy"
@@ -117,17 +112,22 @@ def test_apptest_revisao_interativa_aprovar_fusao(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(vw_mod, "ObsidianVaultWriter", lambda *a, **kw: SimpleNamespace())
 
     at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.session_state["cfg_vault_path"] = str(tmp_path)
     at.run()
     assert not at.exception
 
-    at.sidebar.text_input[0].set_value(str(tmp_path)).run()
+    at.switch_page("app_pages/manutencao.py")
+    at.session_state["manutencao_tarefa_segmented"] = "revisao"
+    at.run()
     assert not at.exception
 
-    btn_aprovar = next(b for b in at.button if "Aprovar fusão" in b.label)
+    btn_aprovar = next(b for b in at.button if b.label == "Aprovar")
     btn_aprovar.click().run()
 
     assert not at.exception
     assert ler_itens_revisao(revisao_path) == []
+    # Após a decisão, o seletor continua na tarefa de revisão (valor estável).
+    assert at.session_state["manutencao_tarefa_segmented"] == "revisao"
     aliases = yaml.safe_load((canon_dir / "aliases.yaml").read_text(encoding="utf-8"))
     assert "Yann LeCunn" in aliases["pessoa"]["Yann LeCun"]
 
@@ -158,10 +158,10 @@ def test_apptest_persiste_ultimo_resultado_em_session_state_e_limpa(
     monkeypatch.setattr(servicos_mod, "processar_um_video", lambda **_kw: True)
 
     at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.session_state["cfg_vault_path"] = str(tmp_path)
     at.run()
-    at.sidebar.text_input[0].set_value(str(tmp_path))
-    at.text_area[0].set_value("https://www.youtube.com/watch?v=psLc-46GqY0")
-    next(b for b in at.button if "Iniciar Extração" in b.label).click().run()
+    at.text_area(key="videos_urls_input").set_value("https://www.youtube.com/watch?v=psLc-46GqY0")
+    at.button(key="videos_iniciar_btn").click().run()
     assert not at.exception
 
     # Num novo rerun sem clicar em Iniciar, o resultado persiste via session_state
