@@ -324,6 +324,60 @@ def _extrair_seccoes_manuais(conteudo: str) -> List[str]:
     return manuais
 
 
+def _extrair_conteudo_preexistente(
+    conteudo: str,
+    *,
+    rotulo_seccao: str = "## 📝 Notas Pré-existentes",
+) -> List[str]:
+    """Extrai conteúdo manual/pré-existente de uma nota para anexar após a estrutura atual.
+
+    - Se a nota já contém secções geradas automaticamente (`_SECCOES_GERADAS_PADRAO`),
+      devolve apenas as secções H2 manuais (`_extrair_seccoes_manuais`).
+    - Se a nota não contém secções geradas (ex.: nota antiga livre com `###`, texto solto
+      ou imagens), preserva também o corpo pré-existente sob `rotulo_seccao`.
+    """
+    corpo = re.sub(r"^---[ \t]*\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)", "", conteudo, count=1).strip()
+    if not corpo:
+        return []
+
+    geradas_norm = {
+        re.sub(r"\s+", " ", s).strip().casefold()
+        for s in (_SECCOES_GERADAS_PADRAO | _SECCOES_MOC_GERADAS)
+    }
+
+    partes = re.split(r"(?m)^(?=##\s+)", corpo)
+    tem_seccao_gerada = False
+    for parte in partes:
+        parte_limpa = parte.strip()
+        if parte_limpa.startswith("## "):
+            titulo = parte_limpa.splitlines()[0][3:].strip()
+            titulo_norm = re.sub(r"\s+", " ", titulo).casefold()
+            if (
+                titulo_norm in geradas_norm
+                or "sequência principal" in titulo_norm
+                or "bónus e complementares" in titulo_norm
+                or "resumos dos vídeos" in titulo_norm
+            ):
+                tem_seccao_gerada = True
+                break
+
+    manuais = _extrair_seccoes_manuais(conteudo)
+    if tem_seccao_gerada:
+        return manuais
+
+    # Nota antiga sem estrutura gerada pela app: preserva também conteúdo livre / H3 antes de qualquer H2
+    preambulo = ""
+    if partes and not partes[0].strip().startswith("## "):
+        preambulo = re.sub(r"(?:\n---\s*)+$", "", partes[0].strip()).strip()
+        preambulo = re.sub(r"^(?:---\s*\n)+", "", preambulo).strip()
+
+    resultado: List[str] = []
+    if preambulo:
+        resultado.append(f"{rotulo_seccao}\n\n{preambulo}")
+    resultado.extend(manuais)
+    return resultado
+
+
 class ObsidianVaultWriter:
     """Orquestrador central de escrita no Obsidian, delegando por domínio para especialistas."""
 

@@ -25,6 +25,100 @@ from vault.entidades import _extrair_itens_lista_yaml, _fundir_lista_yaml_no_fro
 logger = logging.getLogger("yt_obsidian")
 
 
+_PADRAO_DATA_DIARIO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _eh_nota_preexistente_compativel(
+    caminho: Path,
+    *,
+    url_atual: str,
+    video_id: Optional[str],
+) -> bool:
+    """Confirma se `caminho` é uma nota antiga do mesmo vídeo (ou livre) segura para absorver."""
+    if not caminho.exists() or not caminho.is_file():
+        return False
+    if _PADRAO_DATA_DIARIO.fullmatch(caminho.stem):
+        return False
+
+    try:
+        conteudo = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+    match_fm = re.match(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", conteudo)
+    if match_fm:
+        fm = match_fm.group(1)
+        match_tipo = re.search(r'^tipo:\s*"?([^\r\n"]+)"?', fm, re.MULTILINE)
+        if match_tipo:
+            tipo_val = match_tipo.group(1).strip().casefold()
+            if tipo_val and tipo_val != "video":
+                return False
+
+        match_url = re.search(r'^url:\s*"?([^\r\n"]+)"?', fm, re.MULTILINE)
+        if match_url:
+            url_antiga = match_url.group(1).strip()
+            if url_antiga:
+                vid_antigo = extrair_id_youtube(url_antiga)
+                if video_id and vid_antigo:
+                    if vid_antigo != video_id:
+                        return False
+                elif url_atual and url_antiga != url_atual.strip():
+                    return False
+
+    return True
+
+
+def _localizar_nota_preexistente_fora_destino(
+    vault_path: Path,
+    pasta_videos: Path,
+    caminho_destino: Path,
+    *,
+    nomes_candidatos: List[str],
+    url_atual: str,
+    video_id: Optional[str],
+) -> Optional[Path]:
+    """Procura nota pré-existente do mesmo vídeo na raiz do cofre ou em `Videos/` (se destino for subpasta)."""
+    pastas_busca: List[Path] = []
+    try:
+        dest_dir_res = caminho_destino.parent.resolve()
+        videos_dir_res = pasta_videos.resolve()
+        vault_dir_res = vault_path.resolve()
+    except OSError:
+        dest_dir_res = caminho_destino.parent
+        videos_dir_res = pasta_videos
+        vault_dir_res = vault_path
+
+    if dest_dir_res != videos_dir_res and pasta_videos.exists():
+        pastas_busca.append(pasta_videos)
+    if dest_dir_res != vault_dir_res and vault_path.exists():
+        pastas_busca.append(vault_path)
+
+    nomes_unicos: List[str] = []
+    vistos_nomes: set[str] = set()
+    for nome in nomes_candidatos:
+        limpo = (nome or "").strip()
+        if limpo and limpo.casefold() not in vistos_nomes:
+            vistos_nomes.add(limpo.casefold())
+            nomes_unicos.append(limpo)
+
+    for pasta in pastas_busca:
+        for nome in nomes_unicos:
+            candidato = pasta / f"{nome}.md"
+            try:
+                if candidato.resolve() == caminho_destino.resolve():
+                    continue
+            except OSError:
+                pass
+            if _eh_nota_preexistente_compativel(
+                candidato,
+                url_atual=url_atual,
+                video_id=video_id,
+            ):
+                return candidato
+
+    return None
+
+
 def _resolver_caminho_nota_video(
     pasta_videos: Path,
     nome_base: str,
@@ -364,6 +458,34 @@ class VideosWriter:
             if match:
                 data_leitura_final = match.group(1)
 
+        nomes_candidatos_antigos = [
+            nome_base,
+            limpar_nome_ficheiro(titulo_nota),
+        ]
+        titulo_original_video = (dados_video.get("titulo") or "").strip()
+        if titulo_original_video:
+            nomes_candidatos_antigos.append(limpar_nome_ficheiro(titulo_original_video))
+
+        nota_preexistente_externa = _localizar_nota_preexistente_fora_destino(
+            self.core.vault_path,
+            self.core.pasta_videos,
+            caminho_video,
+            nomes_candidatos=nomes_candidatos_antigos,
+            url_atual=url_video,
+            video_id=vid_id,
+        )
+        conteudo_externo: Optional[str] = None
+        if nota_preexistente_externa is not None:
+            conteudo_externo = nota_preexistente_externa.read_text(encoding="utf-8")
+            if conteudo_existente is None:
+                match_ext = re.search(
+                    r'^data_leitura:\s*"?([0-9]{4}-[0-9]{2}-[0-9]{2})"?',
+                    conteudo_externo,
+                    re.MULTILINE,
+                )
+                if match_ext:
+                    data_leitura_final = match_ext.group(1)
+
         frontmatter = (
             "---\n"
             "tipo: video\n"
@@ -485,35 +607,60 @@ class VideosWriter:
         for t in analise.temas:
             nota += f"- [[{limpar_nome_ficheiro(t)}]]\n"
             
-        if conteudo_existente is not None:
-            from vault.core import _extrair_seccoes_manuais
+        conteudos_para_fundir = [
+            c for c in (conteudo_existente, conteudo_externo) if c is not None
+        ]
+        if conteudos_para_fundir:
+            from vault.core import _extrair_conteudo_preexistente
 
-            fm_antigo: Optional[str] = None
-            match_fm = re.match(
-                r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)",
-                conteudo_existente,
-            )
-            if match_fm:
-                fm_antigo = match_fm.group(1)
+            seccoes_preservadas: List[str] = []
+            chaves_vistas: set[str] = set()
 
-            if fm_antigo:
-                for chave in (
-                    "temas",
-                    "pessoas",
-                    "obras",
-                    "videos_citados",
-                    "artefactos",
-                    "organizacoes",
-                ):
-                    antigos = _extrair_itens_lista_yaml(fm_antigo, chave)
-                    if antigos:
-                        nota = _fundir_lista_yaml_no_frontmatter(nota, chave, antigos)
+            for conteudo_antigo in conteudos_para_fundir:
+                match_fm = re.match(
+                    r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)",
+                    conteudo_antigo,
+                )
+                if match_fm:
+                    fm_antigo = match_fm.group(1)
+                    for chave in (
+                        "temas",
+                        "pessoas",
+                        "obras",
+                        "videos_citados",
+                        "artefactos",
+                        "organizacoes",
+                    ):
+                        antigos = _extrair_itens_lista_yaml(fm_antigo, chave)
+                        if antigos:
+                            nota = _fundir_lista_yaml_no_frontmatter(nota, chave, antigos)
 
-            seccoes_manuais = _extrair_seccoes_manuais(conteudo_existente)
-            if seccoes_manuais:
-                nota = nota.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(seccoes_manuais) + "\n"
+                for sec in _extrair_conteudo_preexistente(conteudo_antigo):
+                    chave_sec = re.sub(r"\s+", " ", sec).casefold()
+                    if chave_sec not in chaves_vistas:
+                        chaves_vistas.add(chave_sec)
+                        seccoes_preservadas.append(sec)
+
+            if seccoes_preservadas:
+                nota = nota.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(seccoes_preservadas) + "\n"
 
         self.core._escrever_atomico(caminho_video, nota)
+
+        if nota_preexistente_externa is not None:
+            try:
+                nota_preexistente_externa.unlink()
+                logger.info(
+                    "    📦 Nota pré-existente absorvida de '%s' para '%s'.",
+                    nota_preexistente_externa,
+                    caminho_video,
+                )
+            except OSError as exc:
+                logger.warning(
+                    "    ⚠️ Nota fundida em '%s', mas não foi possível remover a antiga '%s': %s",
+                    caminho_video,
+                    nota_preexistente_externa,
+                    exc,
+                )
 
         if caminho_destino_resumo is not None:
             # Reaproveita o mesmo bloco de metadados do diário, mas grava no MOC do grupo

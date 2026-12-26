@@ -54,7 +54,7 @@ def _extrair_itens_lista_yaml(frontmatter_texto: str, chave: str) -> List[str]:
         return []
 
     padrao_bloco = re.compile(
-        rf"(?ms)^{re.escape(chave)}\s*:\s*\n((?:[ \t]+-[ \t]+.*\n?)*)"
+        rf"(?m)^{re.escape(chave)}\s*:[ \t]*\r?\n((?:[ \t]+-[ \t]+[^\r\n]*(?:\r?\n|$))*)"
     )
     match = padrao_bloco.search(frontmatter_texto)
     if not match:
@@ -100,10 +100,14 @@ def _fundir_lista_yaml_no_frontmatter(
         fm_novo = padrao_vazia.sub(lambda _m: novo_bloco, fm_antigo, count=1)
     else:
         padrao_bloco = re.compile(
-            rf"(?ms)^{re.escape(chave)}\s*:\s*\n(?:[ \t]+-[ \t]+.*\n?)*"
+            rf"(?m)^{re.escape(chave)}\s*:[ \t]*\r?\n(?:[ \t]+-[ \t]+[^\r\n]*(?:\r?\n|$))*"
         )
         if padrao_bloco.search(fm_antigo):
-            fm_novo = padrao_bloco.sub(lambda _m: novo_bloco + "\n", fm_antigo, count=1)
+            fm_novo = padrao_bloco.sub(
+                lambda m: novo_bloco + ("\n" if m.group(0).endswith("\n") else ""),
+                fm_antigo,
+                count=1,
+            )
         else:
             fm_novo = fm_antigo.rstrip("\n") + "\n" + novo_bloco
 
