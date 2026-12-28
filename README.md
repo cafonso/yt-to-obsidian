@@ -24,20 +24,19 @@ Para cada vídeo ou palestra processada, é criada uma página estruturada em `V
 
 O projeto utiliza `pyproject.toml` (padrão PEP 621) gerido nativamente pelo `uv`. Na raiz do projeto, podes usar os seguintes comandos:
 
-### Sincronizar o ambiente virtual e instalar dependências principais e de desenvolvimento
+### Sincronizar o ambiente virtual e instalar dependências principais (inclui interface web Streamlit) e de desenvolvimento
 
 ```bash
 uv sync
 ```
 
-### Instalar também a interface web (Streamlit) ou transcrição local com Whisper
+### Instalar também transcrição local com Whisper (opcional)
 
 ```bash
-uv sync --extra ui
 uv sync --extra audio
 ```
 
-> O fallback Groq (análise) e o Groq Whisper (transcrição) não precisam do extra `audio` — usam a API do Groq.
+> A interface web (`streamlit`) já faz parte das dependências principais. O fallback Groq (análise) e o Groq Whisper (transcrição) não precisam do extra `audio` — usam a API do Groq.
 
 ## ⚙️ Configuração Inicial
 
@@ -103,11 +102,11 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # --- Modelos Gemini (opcional; têm valores por omissão) ---
 # GEMINI_MODEL=gemini-3.6-flash
 # FALLBACK_MODEL=gemini-3.5-flash-lite
-# MODELO_SCOUT=gemini-2.5-flash-lite
+# MODELO_SCOUT=gemini-3.5-flash-lite
 
 # --- Groq (opcional; fallback de quota + Whisper) ---
 # GROQ_API_KEY=gsk_...
-# GROQ_MODEL=openai/gpt-oss-20b          # ou meta-models/muse-spark-open, etc.
+# GROQ_MODEL=openai/gpt-oss-120b         # ou outro modelo suportado na conta Groq
 # Modelos de áudio (Whisper) são detetados automaticamente se disponíveis
 
 # --- DIT.ai (opcional; fallback adicional na cadeia LLM) ---
@@ -204,7 +203,7 @@ Já no `.gitignore`:
 
 ### 1. Menu interativo (ponto de entrada rápido)
 
-Se preferires um menu guiado no terminal sem memorizar flags (inclui vídeo único, listas, **coleções/playlists na opção 11**, sincronização de obras, cache e Calibre):
+Se preferires um menu guiado no terminal sem memorizar flags (inclui vídeo único, listas, **coleções/playlists na opção 11**, cadeias/fios nas opções **12–13**, sincronização de obras, cache e troca de bases de dados **Calibre na opção 8** e **Zotero na opção 14**):
 
 ```bash
 uv run python main.py
@@ -333,7 +332,8 @@ uv run python main.py --sincronizar-obras
 Opções úteis:
 - `--sem-novas`: apenas atualiza/reconcilia fichas que já existem em `Livros/`.
 - `--fallback-dias N`: janela de dias a considerar na primeira execução (por omissão: `7`).
-- `--calibre <nome_ou_caminho>`: seleciona uma biblioteca Calibre específica.
+- `--calibre` / `-c <nome_ou_caminho>`: seleciona uma biblioteca Calibre específica.
+- `--zotero` / `-z <nome_ou_caminho_ou_desativado>`: seleciona uma base de dados Zotero específica (aceita nome conhecido, pasta de dados, caminho direto para `zotero.sqlite`, ou `desativado`).
 - `--atualizar-pessoas-calibre`: percorre `Pessoas/` e atualiza a secção `### 📚 No Calibre`.
 
 ---
@@ -372,9 +372,21 @@ uv run streamlit run app.py
 A interface usa navegação no topo (`st.navigation`) sem barra lateral fixa, organizada em 5 páginas dedicadas (tema claro/escuro em `.streamlit/config.toml`):
 1. **Vídeos:** colar um ou vários URLs individuais (com opção de **Seguir fio de vídeos citados do mesmo canal**) e acompanhamento de progresso/logs em `st.status`.
 2. **Coleções:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental, com personalização recolhida por omissão.
-3. **Manutenção:** seletor de tarefa para **Sincronizar obras** (Calibre/Zotero, com simulação e tabela de alterações), **Cadeias de citações** e **Revisão de entidades** (`revisao.md`).
-4. **Histórico:** consultar, pesquisar e filtrar todos os vídeos e conferências já integrados no cofre.
-5. **Configuração:** definir o caminho do cofre Obsidian (com validação imediata), biblioteca Calibre, opções globais de processamento (modo conferência/único, reprocessamento, validação de links, data do diário e profundidade das citações) e estado das integrações (Zotero, Calibre e modelos LLM).
+3. **Manutenção:** seletor de tarefa para **Sincronizar obras** (Calibre/Zotero, com simulação e tabela de alterações), **Cadeias de citações** e **Revisão interativa de entidades** (aprovar, rejeitar ou editar pares de `revisao.md` diretamente na interface).
+4. **Histórico:** consultar, pesquisar e filtrar todos os vídeos e conferências já integrados no cofre, com botões de 1 clique em cada linha para **pré-visualizar** a nota em Markdown abaixo da tabela (**Ver**) ou abrir diretamente no Obsidian (**Obsidian** via `obsidian://open?path=...`).
+5. **Configuração:** definir o caminho do cofre Obsidian (com validação imediata), selecionar a **Biblioteca Calibre** e a **Base de dados Zotero** (bibliotecas conhecidas, caminho personalizado para pasta/`zotero.sqlite` ou `Desativado`), ajustar opções globais de processamento (modo conferência/único, reprocessamento, validação de links, data do diário e profundidade das citações) e verificar o estado das integrações (Zotero, Calibre e modelos LLM).
+
+## 🧪 Testes e Verificação de Tipagem
+
+```powershell
+# Suíte completa de testes (unitários, integração e AppTest Streamlit)
+.venv\Scripts\python.exe -m pytest
+
+# Verificação estática de tipagem (configurada em pyproject.toml)
+ty check
+```
+
+> Nota: se a aplicação Streamlit estiver em execução via `uv run streamlit run app.py`, usar diretamente `.venv\Scripts\python.exe -m pytest` evita conflitos de lock na cache do `uv`.
 
 ## 🏗️ Arquitetura
 
@@ -382,24 +394,30 @@ A interface usa navegação no topo (`st.navigation`) sem barra lateral fixa, or
 .
 ├── .streamlit/
 │   └── config.toml               # Tema dual claro/escuro e espaçamento nativo Streamlit
-├── analyzer.py                   # Análise com Gemini + fallback Groq/DIT.ai (Map-Reduce, Scout)
+├── AGENTS.md                     # Convenções e guardrails de desenvolvimento e testes
+├── analyzer.py                   # Orquestração da análise LLM (Map-Reduce, Scout, canonicalização)
 ├── app.py                        # Ponto de entrada da interface Streamlit (navegação no topo)
 ├── app_pages/
 │   ├── videos.py                 # Página de processamento de vídeos individuais e fios
 │   ├── colecoes.py               # Página de playlists, disciplinas e séries
-│   ├── manutencao.py             # Página de sincronização de obras, cadeias e revisão
-│   ├── historico.py              # Página de consulta e pesquisa do histórico
-│   └── configuracao.py           # Página de cofre, opções globais e estado das integrações
-├── ui_shared.py                  # Estado partilhado, validação de cofre e helpers da UI
+│   ├── manutencao.py             # Página de sincronização de obras, cadeias e revisão interativa
+│   ├── historico.py              # Página de consulta, pré-visualização e abertura de notas
+│   └── configuracao.py           # Página de cofre, Calibre/Zotero, opções globais e estado
+├── ui_shared.py                  # Estado partilhado, validação de cofre, catálogos e helpers da UI
 ├── cache_local.py                # Cache de respostas LLM + estado do pipeline
 ├── calibre_catalogo.py           # Leitura e cache do catálogo Calibre
 ├── calibre_enriquecimento.py     # Enriquecimento de obras com Calibre
 ├── calibre_integracao.py         # Integração e resolução de metadados Calibre
-├── canonicalizer.py              # Canonicalização de entidades (rapidfuzz)
-├── config.py                     # Configuração via .env
+├── canonicalizer.py              # Canonicalização de entidades (rapidfuzz) e revisão interativa
+├── conferencias_scout.py         # Deteção de conferências e segmentação de palestras (Scout)
+├── config.py                     # Configuração via .env (`AppSettings`, Calibre, Zotero)
+├── explorar_calibre.py           # Utilitário auxiliar de exploração do catálogo Calibre
 ├── extrator.py                   # Extração de metadados, playlists, legendas e áudio (yt-dlp + Groq Whisper)
+├── llm_cliente.py                # Cliente LLM com retry/backoff e cadeia de fallback (Gemini/Groq/DIT.ai)
 ├── lote_processamento.py         # Processamento em lote e estatísticas
-├── main.py                       # CLI e menu interativo
+├── main.py                       # Ponto de entrada CLI (`--calibre`, `--zotero`, coleções, fios, etc.)
+├── map_reduce.py                 # Pipeline Map-Reduce para vídeos longos contínuos
+├── menu_cli.py                   # Menu interativo de terminal (opções 1–14)
 ├── models.py                     # Esquemas Pydantic para Structured Outputs e ColecaoMOC
 ├── pkm_grouping_threads.py       # Motor de travessia e agrupamento por fios de meada
 ├── README.md                     # Documentação do projeto
@@ -411,57 +429,19 @@ A interface usa navegação no topo (`st.navigation`) sem barra lateral fixa, or
 ├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
 ├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
 ├── vault_writer.py               # Fachada de compatibilidade para escrita no cofre Obsidian
-├── pyproject.toml                # Configuração do projeto, dependências e pytest
+├── pyproject.toml                # Configuração do projeto, dependências, pytest e ty
 ├── vault/
 │   ├── __init__.py
 │   ├── actualizar_fichas_obras.py # Reconciliação de fichas de obras com Calibre/Zotero
 │   ├── canais.py                 # Notas-índice por canal em Videos/Canais/
 │   ├── colecoes.py               # MOCs, notas numeradas e diários de coleções/playlists/disciplinas/séries
 │   ├── conferencias.py           # Palestras individuais, MOC e diário de conferências
-│   ├── core.py                   # Orquestração central, YAML, diários, Calibre e validação de links
-│   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre), Temas e Artefactos
+│   ├── core.py                   # Orquestração central, YAML, diários, absorção de notas pré-existentes e links
+│   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre/Zotero), Temas e Artefactos
 │   └── videos.py                 # Notas de vídeo e resolução de vídeos citados
-├── zotero_catalogo.py            # Leitura e cache em snapshot do catálogo Zotero
+├── zotero_catalogo.py            # Leitura em snapshot (read-only) do catálogo Zotero
 ├── zotero_enriquecimento.py      # Cruzamento de obras/artigos citados com o catálogo Zotero
-└── tests/
-    ├── __init__.py
-    ├── test_actualizacao_fichas_obra.py
-    ├── test_app.py
-    ├── test_app_ui.py
-    ├── test_app_ui_apptest.py
-    ├── test_cache_llm.py
-    ├── test_calibre_catalogo_fallback.py
-    ├── test_cofre.py
-    ├── test_colecoes.py
-    ├── test_conferencia_casos_limite.py
-    ├── test_conferencia_fluxo_feliz.py
-    ├── test_conferencia_sem_blocos.py
-    ├── test_dry_run_processamentos_agrupados.py
-    ├── test_enriquecimento_livros_citados.py
-    ├── test_entidades_calibre.py
-    ├── test_estatisticas_lote.py
-    ├── test_fallback.py
-    ├── test_groq_rapido.py
-    ├── test_modelos_groq.py
-    ├── test_main_casos_limite.py
-    ├── test_main_lista_split.py
-    ├── test_main_menu_opcao1.py
-    ├── test_map_reduce_fluxo_feliz.py
-    ├── test_modularizacao_e_consistencia.py
-    ├── test_nomes_capítulos_e_diario.py
-    ├── test_pkm.py
-    ├── test_pkm_grouping_threads.py
-    ├── test_regras_casos_limite.py
-    ├── test_retry_transitorio.py
-    ├── test_scout_prompt_regressao.py
-    ├── test_sincronizacao_obras_entrypoints.py
-    ├── test_sincronizar_obras_catalogos.py
-    ├── test_validacao_entidades.py
-    ├── test_vault_calibre_integracao.py
-    ├── test_vault_writer.py
-    ├── test_videos_citados.py
-    ├── test_videos_citados_em_conferencia.py
-    └── test_zotero_enriquecimento.py
+└── tests/                        # Suíte pytest (228+ testes: unitários, integração, CLI e AppTest Streamlit)
 ```
 
 ## 🗂️ Cofre Obsidian
