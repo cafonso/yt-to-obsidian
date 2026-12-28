@@ -5,8 +5,11 @@ from __future__ import annotations
 import datetime
 import inspect
 import io
+import os
+import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import streamlit as st
 
@@ -190,6 +193,45 @@ def zotero_caminho_valido(caminho: str | Path) -> bool:
         return False
     pasta = _normalizar_caminho_zotero_ui(texto)
     return (pasta / "zotero.sqlite").is_file()
+
+
+def resolver_caminho_nota_historico(
+    nota_raw: str | None,
+    vault_path: str | Path,
+) -> Path | None:
+    """Resolve o caminho de uma nota registada no histórico face ao cofre atual."""
+    texto = str(nota_raw or "").strip()
+    if not texto or texto == "-":
+        return None
+    caminho = Path(texto)
+    if caminho.is_absolute():
+        return caminho
+    return Path(vault_path) / caminho
+
+
+def construir_uri_obsidian(caminho_nota: Path) -> str:
+    """Constrói o URI `obsidian://open?path=...` para abrir a nota diretamente no Obsidian."""
+    caminho_abs = str(caminho_nota.resolve())
+    return f"obsidian://open?path={quote(caminho_abs, safe='')}"
+
+
+def abrir_nota_no_obsidian(caminho_nota: Path | None) -> tuple[bool, str]:
+    """Abre uma nota local no Obsidian via URI nativo do sistema operativo."""
+    if caminho_nota is None:
+        return False, "Este registo não tem caminho de nota associado."
+    if not caminho_nota.is_file():
+        return False, f"Ficheiro da nota não encontrado: {caminho_nota}"
+
+    uri = construir_uri_obsidian(caminho_nota)
+    try:
+        startfile = getattr(os, "startfile", None)
+        if callable(startfile):
+            startfile(uri)
+        else:
+            webbrowser.open(uri)
+    except OSError as exc:
+        return False, f"Não foi possível abrir no Obsidian: {exc}"
+    return True, f"A abrir no Obsidian: {caminho_nota.name}"
 
 
 def criar_vault_writer_app(
