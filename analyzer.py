@@ -46,7 +46,7 @@ INSTRUÇÕES ESPECÍFICAS DE EXTRAÇÃO:
    - TÍTULOS DE VÍDEOS: Mantém SEMPRE o título na língua original em que o vídeo é falado (se o vídeo for em português/PT-BR, mantém o título em português; se for em inglês, mantém-no em inglês). NUNCA traduzas um título em português para inglês nem um título em inglês para português! Se os metadados do YouTube vierem auto-traduzidos para inglês num vídeo falado em português, usa o título natural em português de acordo com o conteúdo. Apenas remove emojis excessivos ou CAPS LOCK de clickbait.
    - TÍTULOS DE OBRAS (Livros, Artigos, Papers): Mantém SEMPRE o título original oficial na língua de publicação. NUNCA traduzas títulos de livros ou papers!
    - NOMES DE ARTEFACTOS: Mantém SEMPRE o nome oficial (ex: 'GPT-4o', 'Claude 3.5 Sonnet', 'H100 SXM5', 'LoRA'). NUNCA traduzas nem abras nomes de modelos/ferramentas.
-   - TEMAS: Usa a terminologia técnica padrão original (geralmente em inglês). Se quiseres incluir a tradução portuguesa, coloca-a OBRIGATORIAMENTE entre parênteses. NUNCA uses termos isolados em português do Brasil.
+   - TEMAS: Usa a terminologia técnica padrão original (geralmente em inglês). Quando existir abreviatura/sigla técnica consagrada, usa o formato 'Designação - SIGLA (Tradução em PT-PT)' (ex.: 'Supervised Fine-Tuning - SFT (Ajuste Fino Supervisionado)'). A tradução entre parênteses deve ser SEMPRE em português europeu (PT-PT) — NUNCA uses termos ou variantes em português do Brasil.
    - SÍNTESE: O resumo executivo, takeaways e bios devem ser redigidos em português claro, formal e correto (PT-PT).
 
 1. Resumo Executivo / Síntese: Sintetiza em português os tópicos e conclusões essenciais (2 a 3 parágrafos ou resumo coeso do segmento).

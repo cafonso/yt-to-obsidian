@@ -35,7 +35,18 @@ from rapidfuzz import fuzz, process
 import config
 
 from models import ArtefactoIA, ObraCitada, PessoaMencionada
-from utils import eh_nome_valido_pessoa 
+from utils import eh_nome_valido_pessoa
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _yaml_carregar(texto: str) -> Any:
+    return yaml.load(texto, Loader=_YAML_LOADER)
+
+
+def _yaml_gravar(dados: Any) -> str:
+    return yaml.dump(dados, Dumper=_YAML_DUMPER, allow_unicode=True, sort_keys=True)
 
 # ---------------------------------------------------------------------------
 # Normalização base
@@ -75,9 +86,10 @@ class Decisao:
     score: Optional[int] = None
     incerto: bool = False
     data: str = field(default_factory=lambda: date.today().isoformat())
+    observacao: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        dados: Dict[str, Any] = {
             "tipo": self.tipo,
             "raw": self.raw,
             "canonical": self.canonical,
@@ -86,6 +98,9 @@ class Decisao:
             "incerto": self.incerto,
             "data": self.data,
         }
+        if self.observacao and self.observacao.strip():
+            dados["observacao"] = self.observacao.strip()
+        return dados
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +134,7 @@ class Canonicalizer:
         aprender_aliases: bool = True,
         escrever_revisao: bool = True,
         escrever_decisoes: bool = True,
+        construir_lookup: bool = True,
     ):
         self.aliases_path = Path(aliases_path)
         self.decisoes_path = Path(decisoes_path)
@@ -135,11 +151,13 @@ class Canonicalizer:
         self._revisao: List[Decisao] = []
 
         # Estrutura em memória: tipo -> {canonical: [aliases...]}
+        self._observacoes: Dict[str, Dict[str, str]] = {t: {} for t in self.TIPOS}
         self._dict: Dict[str, Dict[str, List[str]]] = self._carregar_aliases()
 
         # Índices derivados para lookup rápido: tipo -> {norm(alias): canonical}
         self._lookup: Dict[str, Dict[str, str]] = {}
-        self._reconstruir_lookup()
+        if construir_lookup:
+            self._reconstruir_lookup()
 
     # ------------------------------------------------------------------
     # Persistência
@@ -147,19 +165,24 @@ class Canonicalizer:
 
     def _carregar_aliases(self) -> Dict[str, Dict[str, List[str]]]:
         base: Dict[str, Dict[str, List[str]]] = {t: {} for t in self.TIPOS}
+        self._observacoes = {t: {} for t in self.TIPOS}
         if not self.aliases_path.exists():
             return base
-        raw = yaml.safe_load(self.aliases_path.read_text(encoding="utf-8")) or {}
+        raw = _yaml_carregar(self.aliases_path.read_text(encoding="utf-8")) or {}
         for tipo, entries in raw.items():
             if not isinstance(entries, dict):
                 continue
             for canonical, data in entries.items():
                 aliases: List[str] = []
+                observacao = ""
                 if isinstance(data, dict):
                     aliases = list(data.get("aliases", []) or [])
+                    observacao = str(data.get("observacao", "") or "").strip()
                 elif isinstance(data, list):
                     aliases = list(data)
                 base.setdefault(tipo, {})[canonical] = aliases
+                if observacao:
+                    self._observacoes.setdefault(tipo, {})[canonical] = observacao
         return base
 
     def _reconstruir_lookup(self):
@@ -208,7 +231,7 @@ class Canonicalizer:
         
     def _filtrar_decisoes_novas(self, decisoes: List[Any]) -> List[Any]:
         """Devolve apenas decisões inéditas para (tipo, raw) ou com mudança de estado."""
-        ultimo_estado: dict[tuple[Any, Any], tuple[Any, Any, Any]] = {}
+        ultimo_estado: dict[tuple[Any, Any], tuple[Any, Any, Any, Any]] = {}
 
         if self.decisoes_path.exists():
             for linha in self.decisoes_path.read_text(encoding="utf-8").splitlines():
@@ -224,12 +247,13 @@ class Canonicalizer:
                     registo.get("canonical"),
                     registo.get("metodo"),
                     registo.get("incerto"),
+                    (registo.get("observacao") or "").strip(),
                 )
 
         filtradas: List[Any] = []
         for d in decisoes:
             chave = (d.tipo, d.raw)
-            estado_atual = (d.canonical, d.metodo, d.incerto)
+            estado_atual = (d.canonical, d.metodo, d.incerto, (d.observacao or "").strip())
             if ultimo_estado.get(chave) != estado_atual:
                 filtradas.append(d)
                 ultimo_estado[chave] = estado_atual
@@ -244,8 +268,22 @@ class Canonicalizer:
 
         # 1. aliases.yaml — reescreve o estado atual do dicionário
         if self.aprender_aliases:
+            payload: Dict[str, Dict[str, Any]] = {}
+            for tipo, entries in self._dict.items():
+                payload_tipo: Dict[str, Any] = {}
+                obs_tipo = self._observacoes.get(tipo, {})
+                for canonical, aliases in entries.items():
+                    obs = (obs_tipo.get(canonical) or "").strip()
+                    if obs:
+                        payload_tipo[canonical] = {
+                            "aliases": list(aliases),
+                            "observacao": obs,
+                        }
+                    else:
+                        payload_tipo[canonical] = list(aliases)
+                payload[tipo] = payload_tipo
             self.aliases_path.write_text(
-                yaml.safe_dump(self._dict, allow_unicode=True, sort_keys=True),
+                _yaml_gravar(payload),
                 encoding="utf-8",
             )
 
@@ -570,8 +608,12 @@ def ler_itens_revisao(revisao_path: str | Path) -> List[ItemRevisao]:
     return itens
 
 
-def remover_item_revisao(revisao_path: str | Path, item: ItemRevisao) -> bool:
-    """Remove o par indicado de `revisao.md`, preservando as restantes entradas."""
+def remover_item_revisao(
+    revisao_path: str | Path,
+    item: ItemRevisao,
+    substituicoes_canonico: Optional[Dict[str, str]] = None,
+) -> bool:
+    """Remove o par indicado de `revisao.md`, preservando (e atualizando, se pedido) as restantes entradas."""
     caminho = Path(revisao_path)
     if not caminho.exists():
         return False
@@ -579,7 +621,14 @@ def remover_item_revisao(revisao_path: str | Path, item: ItemRevisao) -> bool:
     cabecalho = "# Revisão de canonicalização"
     linhas_originais = caminho.read_text(encoding="utf-8").splitlines()
     restantes: List[str] = []
+    assinaturas_vistas: set[str] = set()
     removido = False
+
+    substituicoes_norm: Dict[str, str] = {}
+    if substituicoes_canonico:
+        for antigo, novo in substituicoes_canonico.items():
+            if antigo and novo and norm(antigo) != norm(novo):
+                substituicoes_norm[norm(antigo)] = novo.strip()
 
     for linha in linhas_originais:
         linha_limpa = linha.strip()
@@ -589,7 +638,27 @@ def remover_item_revisao(revisao_path: str | Path, item: ItemRevisao) -> bool:
         if chave_linha == item.assinatura:
             removido = True
             continue
-        restantes.append(linha_limpa)
+
+        linha_final = linha_limpa
+        if substituicoes_norm:
+            match = _PADRAO_LINHA_REVISAO.match(linha_limpa)
+            if match and match.group("tipo").strip() == item.tipo:
+                raw_linha = match.group("raw").strip()
+                canon_linha = match.group("canonical").strip()
+                novo_canon = substituicoes_norm.get(norm(canon_linha))
+                if novo_canon:
+                    if norm(raw_linha) == norm(novo_canon):
+                        continue
+                    sufixo = ""
+                    if match.group("score") is not None:
+                        metodo_linha = (match.group("metodo") or "fuzzy").strip()
+                        sufixo = f" (score {match.group('score')}, método {metodo_linha})"
+                    linha_final = f"- **{item.tipo}**: `{raw_linha}` → `{novo_canon}`{sufixo}"
+
+        chave_final = linha_final.split(" (score ")[0].strip()
+        if chave_final not in assinaturas_vistas:
+            assinaturas_vistas.add(chave_final)
+            restantes.append(linha_final)
 
     if not removido:
         return False
@@ -601,16 +670,87 @@ def remover_item_revisao(revisao_path: str | Path, item: ItemRevisao) -> bool:
     return True
 
 
+def _combinar_observacoes(existente: str, nova: str) -> str:
+    """Combina duas observações preservando o histórico sem duplicar linhas idênticas."""
+    partes: List[str] = []
+    vistas: set[str] = set()
+    for bloco in (existente, nova):
+        for linha in (bloco or "").splitlines():
+            limpa = linha.strip()
+            if limpa and limpa.casefold() not in vistas:
+                vistas.add(limpa.casefold())
+                partes.append(limpa)
+    return "\n".join(partes)
+
+
+def _fundir_entrada_no_dicionario(
+    entradas_tipo: Dict[str, List[str]],
+    origem: str,
+    destino: str,
+    observacoes_tipo: Optional[Dict[str, str]] = None,
+) -> None:
+    """Funde `origem` (e eventuais aliases/observações seus) em `destino`, removendo chave duplicada de `origem`."""
+    origem_limpa = (origem or "").strip()
+    destino_limpo = (destino or "").strip()
+    if not destino_limpo:
+        return
+
+    candidatos_alias: List[str] = []
+    obs_migradas: List[str] = []
+    if origem_limpa:
+        chaves_a_remover = [
+            k
+            for k in list(entradas_tipo.keys())
+            if k != destino_limpo and (k == origem_limpa or norm(k) == norm(origem_limpa))
+        ]
+        for chave in chaves_a_remover:
+            aliases_antigos = entradas_tipo.pop(chave, [])
+            candidatos_alias.append(chave)
+            candidatos_alias.extend(aliases_antigos)
+            if observacoes_tipo is not None:
+                obs_antiga = observacoes_tipo.pop(chave, "").strip()
+                if obs_antiga:
+                    obs_migradas.append(obs_antiga)
+        candidatos_alias.append(origem_limpa)
+
+    aliases_destino = entradas_tipo.setdefault(destino_limpo, [])
+    vistos_norm = {norm(destino_limpo)} | {norm(a) for a in aliases_destino}
+    for cand in candidatos_alias:
+        cand_limpo = (cand or "").strip()
+        if cand_limpo and norm(cand_limpo) not in vistos_norm:
+            aliases_destino.append(cand_limpo)
+            vistos_norm.add(norm(cand_limpo))
+
+    if observacoes_tipo is not None and obs_migradas:
+        obs_atual = observacoes_tipo.get(destino_limpo, "")
+        for obs in obs_migradas:
+            obs_atual = _combinar_observacoes(obs_atual, obs)
+        if obs_atual:
+            observacoes_tipo[destino_limpo] = obs_atual
+
+
 def resolver_item_revisao(
     aliases_path: str | Path,
     decisoes_path: str | Path,
     revisao_path: str | Path,
     item: ItemRevisao,
     acao: str,
+    canonico_personalizado: Optional[str] = None,
+    observacao: Optional[str] = None,
 ) -> bool:
-    """Resolve um par de `revisao.md`: `acao='aprovar'` (funde como alias) ou `acao='rejeitar'` (mantém separado)."""
-    if acao not in ("aprovar", "rejeitar"):
-        raise ValueError(f"Ação inválida para revisão: {acao!r} (use 'aprovar' ou 'rejeitar')")
+    """
+    Resolve um par de `revisao.md`:
+      - `acao='aprovar'`: funde `raw → canonical` (mantém `canonical`).
+      - `acao='inverter'`: funde `canonical → raw` (promove `raw` a canónico).
+      - `acao='personalizar'`: funde ambos em `canonico_personalizado`.
+      - `acao='rejeitar'`: mantém separado como entidade distinta.
+    Se `observacao` for fornecida, guarda a nota no canónico em `aliases.yaml` e no registo em `decisoes.jsonl`.
+    """
+    if acao not in ("aprovar", "inverter", "personalizar", "rejeitar"):
+        raise ValueError(
+            f"Ação inválida para revisão: {acao!r} "
+            "(use 'aprovar', 'inverter', 'personalizar' ou 'rejeitar')"
+        )
 
     canon = Canonicalizer(
         aliases_path=Path(aliases_path),
@@ -619,16 +759,25 @@ def resolver_item_revisao(
         aprender_aliases=True,
         escrever_revisao=False,
         escrever_decisoes=True,
+        construir_lookup=False,
     )
 
     entradas_tipo = canon._dict.setdefault(item.tipo, {})
+    observacoes_tipo = canon._observacoes.setdefault(item.tipo, {})
+    obs_limpa = (observacao or "").strip() or None
+    substituicoes_canonico: Optional[Dict[str, str]] = None
 
     if acao == "aprovar":
-        aliases = entradas_tipo.setdefault(item.canonical, [])
-        if norm(item.raw) != norm(item.canonical) and not any(
-            norm(a) == norm(item.raw) for a in aliases
-        ):
-            aliases.append(item.raw)
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.raw,
+            destino=item.canonical,
+            observacoes_tipo=observacoes_tipo,
+        )
+        if obs_limpa:
+            observacoes_tipo[item.canonical] = _combinar_observacoes(
+                observacoes_tipo.get(item.canonical, ""), obs_limpa
+            )
         canon._decisoes.append(
             Decisao(
                 tipo=item.tipo,
@@ -637,10 +786,85 @@ def resolver_item_revisao(
                 metodo="revisao_manual",
                 score=item.score,
                 incerto=False,
+                observacao=obs_limpa,
             )
         )
+        substituicoes_canonico = {item.raw: item.canonical}
+    elif acao == "inverter":
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.canonical,
+            destino=item.raw,
+            observacoes_tipo=observacoes_tipo,
+        )
+        if obs_limpa:
+            observacoes_tipo[item.raw] = _combinar_observacoes(
+                observacoes_tipo.get(item.raw, ""), obs_limpa
+            )
+        canon._decisoes.append(
+            Decisao(
+                tipo=item.tipo,
+                raw=item.canonical,
+                canonical=item.raw,
+                metodo="revisao_manual_invertida",
+                score=item.score,
+                incerto=False,
+                observacao=obs_limpa,
+            )
+        )
+        substituicoes_canonico = {item.canonical: item.raw}
+    elif acao == "personalizar":
+        destino = (canonico_personalizado or "").strip()
+        if not destino:
+            raise ValueError("`canonico_personalizado` é obrigatório quando `acao='personalizar'`.")
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.raw,
+            destino=destino,
+            observacoes_tipo=observacoes_tipo,
+        )
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.canonical,
+            destino=destino,
+            observacoes_tipo=observacoes_tipo,
+        )
+        if obs_limpa:
+            observacoes_tipo[destino] = _combinar_observacoes(
+                observacoes_tipo.get(destino, ""), obs_limpa
+            )
+        for origem in (item.raw, item.canonical):
+            if norm(origem) != norm(destino):
+                canon._decisoes.append(
+                    Decisao(
+                        tipo=item.tipo,
+                        raw=origem,
+                        canonical=destino,
+                        metodo="revisao_manual_personalizada",
+                        score=item.score,
+                        incerto=False,
+                        observacao=obs_limpa,
+                    )
+                )
+        if not canon._decisoes:
+            canon._decisoes.append(
+                Decisao(
+                    tipo=item.tipo,
+                    raw=item.raw,
+                    canonical=destino,
+                    metodo="revisao_manual_personalizada",
+                    score=item.score,
+                    incerto=False,
+                    observacao=obs_limpa,
+                )
+            )
+        substituicoes_canonico = {item.raw: destino, item.canonical: destino}
     else:
         entradas_tipo.setdefault(item.raw, [])
+        if obs_limpa:
+            observacoes_tipo[item.raw] = _combinar_observacoes(
+                observacoes_tipo.get(item.raw, ""), obs_limpa
+            )
         canon._decisoes.append(
             Decisao(
                 tipo=item.tipo,
@@ -649,9 +873,219 @@ def resolver_item_revisao(
                 metodo="revisao_rejeitada",
                 score=item.score,
                 incerto=False,
+                observacao=obs_limpa,
             )
         )
 
-    canon._reconstruir_lookup()
     canon.gravar()
-    return remover_item_revisao(revisao_path, item)
+    return remover_item_revisao(
+        revisao_path,
+        item,
+        substituicoes_canonico=substituicoes_canonico,
+    )
+
+
+def separar_e_corrigir_item_revisao(
+    aliases_path: str | Path,
+    decisoes_path: str | Path,
+    revisao_path: str | Path,
+    item: ItemRevisao,
+    novo_canonico_raw: str,
+    novo_canonico_existente: str,
+    observacao_raw: Optional[str] = None,
+    observacao_existente: Optional[str] = None,
+) -> bool:
+    """
+    Separa um par de `revisao.md` em duas entidades distintas, permitindo corrigir
+    a designação canónica (e registar observação) de cada uma delas individualmente.
+    Os nomes originais errados (se alterados) ficam guardados como aliases dos novos canónicos.
+    """
+    dest_raw = (novo_canonico_raw or "").strip()
+    dest_exist = (novo_canonico_existente or "").strip()
+    if not dest_raw or not dest_exist:
+        raise ValueError("Ambas as designações canónicas devem ser preenchidas.")
+    if norm(dest_raw) == norm(dest_exist):
+        raise ValueError(
+            "As duas designações corrigidas são equivalentes; use 'Personalizar' para fundi-las num único canónico."
+        )
+
+    canon = Canonicalizer(
+        aliases_path=Path(aliases_path),
+        decisoes_path=Path(decisoes_path),
+        revisao_path=Path(revisao_path),
+        aprender_aliases=True,
+        escrever_revisao=False,
+        escrever_decisoes=True,
+        construir_lookup=False,
+    )
+
+    entradas_tipo = canon._dict.setdefault(item.tipo, {})
+    observacoes_tipo = canon._observacoes.setdefault(item.tipo, {})
+    obs_raw_limpa = (observacao_raw or "").strip() or None
+    obs_exist_limpa = (observacao_existente or "").strip() or None
+
+    # 1. Corrige/garante o 1.º termo (item.raw -> dest_raw)
+    if dest_raw != item.raw:
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.raw,
+            destino=dest_raw,
+            observacoes_tipo=observacoes_tipo,
+        )
+    else:
+        entradas_tipo.setdefault(dest_raw, [])
+    if obs_raw_limpa:
+        observacoes_tipo[dest_raw] = _combinar_observacoes(
+            observacoes_tipo.get(dest_raw, ""), obs_raw_limpa
+        )
+    canon._decisoes.append(
+        Decisao(
+            tipo=item.tipo,
+            raw=item.raw,
+            canonical=dest_raw,
+            metodo="revisao_separar_corrigir",
+            score=item.score,
+            incerto=False,
+            observacao=obs_raw_limpa,
+        )
+    )
+
+    # 2. Corrige/garante o 2.º termo (item.canonical -> dest_exist)
+    if dest_exist != item.canonical:
+        _fundir_entrada_no_dicionario(
+            entradas_tipo,
+            origem=item.canonical,
+            destino=dest_exist,
+            observacoes_tipo=observacoes_tipo,
+        )
+    else:
+        entradas_tipo.setdefault(dest_exist, [])
+    if obs_exist_limpa:
+        observacoes_tipo[dest_exist] = _combinar_observacoes(
+            observacoes_tipo.get(dest_exist, ""), obs_exist_limpa
+        )
+    canon._decisoes.append(
+        Decisao(
+            tipo=item.tipo,
+            raw=item.canonical,
+            canonical=dest_exist,
+            metodo="revisao_separar_corrigir",
+            score=item.score,
+            incerto=False,
+            observacao=obs_exist_limpa,
+        )
+    )
+
+    substituicoes: Dict[str, str] = {}
+    if dest_raw != item.raw:
+        substituicoes[item.raw] = dest_raw
+    if dest_exist != item.canonical:
+        substituicoes[item.canonical] = dest_exist
+
+    canon.gravar()
+    return remover_item_revisao(
+        revisao_path,
+        item,
+        substituicoes_canonico=substituicoes or None,
+    )
+
+
+@dataclass(frozen=True)
+class EntradaCanonica:
+    """Representa uma entrada canónica de `aliases.yaml` com aliases e observação."""
+
+    tipo: str
+    canonical: str
+    aliases: Tuple[str, ...] = ()
+    observacao: str = ""
+
+
+def ler_entradas_canonicas(aliases_path: str | Path) -> List[EntradaCanonica]:
+    """Lê todas as entradas canónicas (com aliases e observações) de `aliases.yaml`."""
+    caminho = Path(aliases_path)
+    if not caminho.exists():
+        return []
+
+    canon = Canonicalizer(
+        aliases_path=caminho,
+        aprender_aliases=False,
+        escrever_revisao=False,
+        escrever_decisoes=False,
+        construir_lookup=False,
+    )
+    entradas: List[EntradaCanonica] = []
+    for tipo, mapa in canon._dict.items():
+        obs_tipo = canon._observacoes.get(tipo, {})
+        for canonical in sorted(mapa.keys(), key=str.casefold):
+            entradas.append(
+                EntradaCanonica(
+                    tipo=tipo,
+                    canonical=canonical,
+                    aliases=tuple(mapa[canonical]),
+                    observacao=obs_tipo.get(canonical, ""),
+                )
+            )
+    return entradas
+
+
+def atualizar_observacao_canonico(
+    aliases_path: str | Path,
+    decisoes_path: str | Path,
+    tipo: str,
+    canonical: str,
+    observacao: str,
+) -> bool:
+    """Atualiza (ou remove, se vazia) a observação de uma entrada canónica em `aliases.yaml`."""
+    canon = Canonicalizer(
+        aliases_path=Path(aliases_path),
+        decisoes_path=Path(decisoes_path),
+        aprender_aliases=True,
+        escrever_revisao=False,
+        escrever_decisoes=True,
+        construir_lookup=False,
+    )
+    entradas_tipo = canon._dict.get(tipo, {})
+    if canonical not in entradas_tipo:
+        return False
+
+    obs_limpa = (observacao or "").strip()
+    obs_tipo = canon._observacoes.setdefault(tipo, {})
+    if obs_limpa:
+        obs_tipo[canonical] = obs_limpa
+    else:
+        obs_tipo.pop(canonical, None)
+
+    canon._decisoes.append(
+        Decisao(
+            tipo=tipo,
+            raw=canonical,
+            canonical=canonical,
+            metodo="observacao_manual",
+            incerto=False,
+            observacao=obs_limpa or None,
+        )
+    )
+    canon.gravar()
+    return True
+
+
+def ler_historico_observacoes(decisoes_path: str | Path) -> List[Dict[str, Any]]:
+    """Lê de `decisoes.jsonl` o histórico de decisões que contêm observação (mais recentes primeiro)."""
+    caminho = Path(decisoes_path)
+    if not caminho.exists():
+        return []
+
+    registos: List[Dict[str, Any]] = []
+    for linha in caminho.read_text(encoding="utf-8").splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        try:
+            registo = json.loads(linha)
+        except json.JSONDecodeError:
+            continue
+        obs = (registo.get("observacao") or "").strip()
+        if obs:
+            registos.append(registo)
+    registos.reverse()
+    return registos
