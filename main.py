@@ -32,6 +32,7 @@ from servicos import (
     processar_fio_mesmo_canal as processar_fio_mesmo_canal,
     processar_um_video as processar_um_video,
     resolver_biblioteca_calibre as _resolver_biblioteca_calibre,
+    resolver_biblioteca_zotero as _resolver_biblioteca_zotero,
     resolver_caminho_historico as _resolver_caminho_historico,
     resolver_catalogo_zotero as _resolver_catalogo_zotero,
     url_tem_playlist as _url_tem_playlist,
@@ -268,6 +269,7 @@ def menu_interativo(
     so_cache: bool = False,
     biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
     validar_links: bool = True,
+    biblioteca_zotero: Optional[config.BibliotecaZoteroConfig] = None,
 ) -> None:
     """Delega o menu interativo para `menu_cli`, preservando compatibilidade de `main`."""
     from menu_cli import executar_menu_interativo
@@ -279,6 +281,7 @@ def menu_interativo(
         so_cache=so_cache,
         biblioteca_calibre=biblioteca_calibre,
         validar_links=validar_links,
+        biblioteca_zotero=biblioteca_zotero,
     )
 
 
@@ -301,6 +304,12 @@ def main() -> None:
         "-c",
         default=None,
         help="Nome (de BIBLIOTECAS_CALIBRE_CONHECIDAS) ou caminho da biblioteca Calibre",
+    )
+    parser.add_argument(
+        "--zotero",
+        "-z",
+        default=None,
+        help="Nome (de BIBLIOTECAS_ZOTERO_CONHECIDAS), caminho da pasta/zotero.sqlite do Zotero, ou 'desativado'",
     )
     parser.add_argument(
         "--atualizar-pessoas-calibre",
@@ -446,7 +455,14 @@ def main() -> None:
     cache = _criar_cache_local(str(vault_path), sem_cache=args.sem_cache, so_cache=args.so_cache)
     extrator = YouTubeExtractor()
     analyzer = VideoAnalyzer(vault_path=str(vault_path), cache=cache)
-    catalogo_zotero = _resolver_catalogo_zotero()
+    if args.zotero is not None:
+        bib_zotero = _resolver_biblioteca_zotero(args.zotero)
+        catalogo_zotero = (
+            _resolver_catalogo_zotero(bib_zotero.caminho) if bib_zotero is not None else None
+        )
+    else:
+        bib_zotero = _resolver_biblioteca_zotero()
+        catalogo_zotero = _resolver_catalogo_zotero()
     writer = ObsidianVaultWriter(
         str(vault_path),
         biblioteca_calibre=bib_calibre,
@@ -590,6 +606,7 @@ def main() -> None:
                 sem_cache=args.sem_cache,
                 so_cache=args.so_cache,
                 biblioteca_calibre=bib_calibre,
+                biblioteca_zotero=bib_zotero,
             )
         except QuotaExhaustedError as q:
             _imprimir_quota_esgotada(q)

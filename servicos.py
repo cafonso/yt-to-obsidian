@@ -131,19 +131,66 @@ def resolver_biblioteca_calibre(
     return config.BibliotecaCalibreConfig(nome=nome, caminho=caminho, url_nome=nome)
 
 
-def resolver_catalogo_zotero(
-    zotero_dir: Optional[str | Path] = None,
-) -> Optional[CatalogoZotero]:
-    """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
-    if not getattr(config, "ZOTERO_ATIVADO", True):
+def _normalizar_caminho_zotero(caminho: Path) -> Path:
+    """Aceita tanto a pasta de dados do Zotero como um caminho direto para `zotero.sqlite`."""
+    if caminho.is_file() and caminho.name.casefold() == "zotero.sqlite":
+        return caminho.parent
+    return caminho
+
+
+def resolver_biblioteca_zotero(
+    valor: Optional[str] = None,
+) -> Optional[config.BibliotecaZoteroConfig]:
+    """Resolve uma base de dados Zotero por nome conhecido, caminho de pasta/`zotero.sqlite` ou 'desativado'."""
+    if not valor or not valor.strip():
+        if not getattr(config, "ZOTERO_ATIVADO", True):
+            return None
+        padrao = getattr(config, "BIBLIOTECA_ZOTERO_PADRAO", None)
+        if padrao is not None:
+            return padrao
+        zotero_dir = getattr(config, "ZOTERO_DATA_DIR", None)
+        if zotero_dir:
+            caminho_padrao = _normalizar_caminho_zotero(Path(zotero_dir))
+            return config.BibliotecaZoteroConfig(nome="Principal", caminho=caminho_padrao)
         return None
 
-    destino = Path(zotero_dir) if zotero_dir else getattr(config, "ZOTERO_DATA_DIR", None)
-    if not destino or not Path(destino).exists():
+    termo = valor.strip()
+    termo_cf = termo.casefold()
+    if termo_cf in {"desativado", "desativada", "none", "off", "nenhum", "nenhuma"}:
+        return None
+
+    for bib in getattr(config, "BIBLIOTECAS_ZOTERO_CONHECIDAS", ()):
+        if bib.nome.casefold() == termo_cf:
+            return bib
+
+    caminho = _normalizar_caminho_zotero(Path(termo))
+    if not caminho.exists():
+        logger.warning("Base de dados Zotero indicada não existe: %s", caminho)
+        return None
+    nome = caminho.name or str(caminho)
+    return config.BibliotecaZoteroConfig(nome=nome, caminho=caminho)
+
+
+def resolver_catalogo_zotero(
+    zotero_dir: Optional[str | Path | config.BibliotecaZoteroConfig] = None,
+) -> Optional[CatalogoZotero]:
+    """Carrega o catálogo Zotero de forma resiliente, devolvendo None se indisponível."""
+    if zotero_dir is not None:
+        if isinstance(zotero_dir, config.BibliotecaZoteroConfig):
+            destino: Optional[Path] = _normalizar_caminho_zotero(zotero_dir.caminho)
+        else:
+            destino = _normalizar_caminho_zotero(Path(zotero_dir))
+    else:
+        if not getattr(config, "ZOTERO_ATIVADO", True):
+            return None
+        padrao = getattr(config, "ZOTERO_DATA_DIR", None)
+        destino = _normalizar_caminho_zotero(Path(padrao)) if padrao else None
+
+    if not destino or not destino.exists():
         return None
 
     try:
-        catalogo = CatalogoZotero(zotero_dir=Path(destino))
+        catalogo = CatalogoZotero(zotero_dir=destino)
         catalogo.carregar()
         return catalogo
     except Exception as exc:

@@ -11,13 +11,15 @@ from typing import TYPE_CHECKING, Any
 import streamlit as st
 
 import config
-from servicos import resolver_catalogo_zotero as _resolver_catalogo_zotero
+import servicos
 from vault_writer import ObsidianVaultWriter
 
 if TYPE_CHECKING:
     from zotero_catalogo import CatalogoZotero
 
 OPCAO_CALIBRE_OUTRO = "Outro caminho..."
+OPCAO_ZOTERO_OUTRO = "Outro caminho..."
+OPCAO_ZOTERO_DESATIVADO = "Desativado"
 
 MODOS_CONFERENCIA: dict[str, str | None] = {
     "Automático": None,
@@ -26,13 +28,46 @@ MODOS_CONFERENCIA: dict[str, str | None] = {
 }
 
 
+def _normalizar_caminho_zotero_ui(caminho: str | Path) -> Path:
+    p = Path(str(caminho).strip())
+    if p.is_file() and p.name.casefold() == "zotero.sqlite":
+        return p.parent
+    return p
+
+
 @st.cache_resource(show_spinner=False)
+def _carregar_catalogo_zotero_cached(caminho_str: str | None) -> CatalogoZotero | None:
+    if caminho_str is None:
+        return servicos.resolver_catalogo_zotero()
+    try:
+        return servicos.resolver_catalogo_zotero(caminho_str)
+    except TypeError:
+        return servicos.resolver_catalogo_zotero()
+
+
 def obter_catalogo_zotero_app() -> CatalogoZotero | None:
-    return _resolver_catalogo_zotero()
+    inicializar_estado_app()
+    opcoes = opcoes_zotero_labels()
+    escolha = st.session_state.get("cfg_zotero_escolha", opcoes[0])
+    if escolha == OPCAO_ZOTERO_DESATIVADO:
+        return None
+    bib = obter_biblioteca_zotero()
+    if bib is None:
+        if escolha == OPCAO_ZOTERO_OUTRO:
+            return None
+        return _carregar_catalogo_zotero_cached(None)
+    padrao = getattr(config, "BIBLIOTECA_ZOTERO_PADRAO", None)
+    if (
+        escolha != OPCAO_ZOTERO_OUTRO
+        and padrao is not None
+        and bib.caminho == padrao.caminho
+    ):
+        return _carregar_catalogo_zotero_cached(None)
+    return _carregar_catalogo_zotero_cached(str(bib.caminho))
 
 
 def limpar_cache_zotero_app() -> None:
-    obter_catalogo_zotero_app.clear()
+    _carregar_catalogo_zotero_cached.clear()
 
 
 def opcoes_calibre_labels() -> list[str]:
@@ -44,8 +79,27 @@ def opcoes_calibre_labels() -> list[str]:
     return opcoes
 
 
+def opcoes_zotero_labels() -> list[str]:
+    conhecidas = getattr(config, "BIBLIOTECAS_ZOTERO_CONHECIDAS", [])
+    opcoes = [f"{bib.nome} ({bib.caminho})" for bib in conhecidas]
+    if opcoes:
+        opcoes.append(OPCAO_ZOTERO_OUTRO)
+        opcoes.append(OPCAO_ZOTERO_DESATIVADO)
+    else:
+        opcoes.append(OPCAO_ZOTERO_DESATIVADO)
+        opcoes.append(OPCAO_ZOTERO_OUTRO)
+    return opcoes
+
+
 def inicializar_estado_app() -> None:
     """Garante que todas as chaves de configuração partilhadas existem em `st.session_state`."""
+    opcoes_zot = opcoes_zotero_labels()
+    padrao_zot = getattr(config, "BIBLIOTECA_ZOTERO_PADRAO", None)
+    escolha_zot_default = (
+        OPCAO_ZOTERO_DESATIVADO
+        if not getattr(config, "ZOTERO_ATIVADO", True)
+        else opcoes_zot[0]
+    )
     defaults: dict[str, Any] = {
         "cfg_vault_path": str(config.DEFAULT_VAULT_PATH),
         "cfg_calibre_escolha": opcoes_calibre_labels()[0],
@@ -54,6 +108,8 @@ def inicializar_estado_app() -> None:
             if config.BIBLIOTECA_CALIBRE_PADRAO
             else ""
         ),
+        "cfg_zotero_escolha": escolha_zot_default,
+        "cfg_zotero_custom_path": str(padrao_zot.caminho) if padrao_zot else "",
         "cfg_data_leitura": datetime.date.today(),
         "cfg_modo_conferencia_label": "Automático",
         "cfg_forcar": False,
@@ -102,6 +158,38 @@ def obter_biblioteca_calibre() -> config.BibliotecaCalibreConfig | None:
         if idx < len(config.BIBLIOTECAS_CALIBRE_CONHECIDAS):
             return config.BIBLIOTECAS_CALIBRE_CONHECIDAS[idx]
     return config.BIBLIOTECA_CALIBRE_PADRAO
+
+
+def obter_biblioteca_zotero() -> config.BibliotecaZoteroConfig | None:
+    inicializar_estado_app()
+    opcoes = opcoes_zotero_labels()
+    escolha = st.session_state.get("cfg_zotero_escolha", opcoes[0])
+    if escolha == OPCAO_ZOTERO_DESATIVADO:
+        return None
+    if escolha == OPCAO_ZOTERO_OUTRO:
+        caminho_custom = str(st.session_state.get("cfg_zotero_custom_path", "")).strip()
+        if caminho_custom:
+            caminho_zt = _normalizar_caminho_zotero_ui(caminho_custom)
+            nome_zt = caminho_zt.name or str(caminho_zt)
+            return config.BibliotecaZoteroConfig(nome=nome_zt, caminho=caminho_zt)
+        return None
+    conhecidas = getattr(config, "BIBLIOTECAS_ZOTERO_CONHECIDAS", [])
+    if escolha in opcoes:
+        idx = opcoes.index(escolha)
+        if idx < len(conhecidas):
+            return conhecidas[idx]
+    if not getattr(config, "ZOTERO_ATIVADO", True):
+        return None
+    return getattr(config, "BIBLIOTECA_ZOTERO_PADRAO", None)
+
+
+def zotero_caminho_valido(caminho: str | Path) -> bool:
+    """Verifica se o caminho aponta para uma pasta com `zotero.sqlite` ou para o próprio ficheiro."""
+    texto = str(caminho).strip()
+    if not texto:
+        return False
+    pasta = _normalizar_caminho_zotero_ui(texto)
+    return (pasta / "zotero.sqlite").is_file()
 
 
 def criar_vault_writer_app(
@@ -183,7 +271,9 @@ def render_resumo_cofre(*, mostrar_opcoes_processamento: bool = False) -> None:
     vault = Path(vault_str)
     calibre = obter_biblioteca_calibre()
     nome_calibre = calibre.nome if calibre else "desativado"
-    st.caption(f"Cofre: `{vault.name or vault}` · Calibre: `{nome_calibre}`")
+    zotero = obter_biblioteca_zotero()
+    nome_zotero = zotero.nome if zotero else "desativado"
+    st.caption(f"Cofre: `{vault.name or vault}` · Calibre: `{nome_calibre}` · Zotero: `{nome_zotero}`")
 
     if not cofre_valido(vault_str):
         st.warning(

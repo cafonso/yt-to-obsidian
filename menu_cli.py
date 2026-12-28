@@ -20,6 +20,7 @@ def executar_menu_interativo(
     so_cache: bool = False,
     biblioteca_calibre: Optional[config.BibliotecaCalibreConfig] = None,
     validar_links: bool = True,
+    biblioteca_zotero: Optional[config.BibliotecaZoteroConfig] = None,
 ) -> None:
     """Executa o ciclo interativo de terminal usando as dependências de `main_mod`."""
     if not main_mod._validar_cofre(vault_path):
@@ -34,7 +35,14 @@ def executar_menu_interativo(
     extrator = main_mod.YouTubeExtractor()
     analyzer = main_mod.VideoAnalyzer(vault_path=vault_path, cache=cache)
 
-    catalogo_zotero = main_mod._resolver_catalogo_zotero()
+    if biblioteca_zotero is not None:
+        bib_zotero: Optional[config.BibliotecaZoteroConfig] = biblioteca_zotero
+        catalogo_zotero = main_mod._resolver_catalogo_zotero(bib_zotero.caminho)
+    else:
+        bib_zotero = (
+            config.BIBLIOTECA_ZOTERO_PADRAO if getattr(config, "ZOTERO_ATIVADO", True) else None
+        )
+        catalogo_zotero = main_mod._resolver_catalogo_zotero()
     writer = main_mod.ObsidianVaultWriter(
         vault_path,
         validar_links=validar_links,
@@ -48,6 +56,13 @@ def executar_menu_interativo(
         print("=" * 50)
         print(f"📂 Cofre Atual: {os.path.abspath(vault_path)}")
         print(f"📚 Biblioteca Calibre: {bib_calibre.nome if bib_calibre else 'desativada'}")
+        if bib_zotero is not None:
+            zotero_label = f"{bib_zotero.nome} ({bib_zotero.caminho})"
+        elif catalogo_zotero is not None:
+            zotero_label = "ativa"
+        else:
+            zotero_label = "desativada"
+        print(f"🔬 Base de dados Zotero: {zotero_label}")
         print("1. Processar 1 vídeo por URL (respeita histórico)")
         print("2. Processar lista de vídeos (lista_de_videos.txt)")
         print("3. Processar outro ficheiro de links")
@@ -61,6 +76,7 @@ def executar_menu_interativo(
         print("11. Processar coleção / playlist (MOC e vídeos)")
         print("12. Atualizar cadeia reticular de vídeos citados")
         print("13. Seguir fio de citações do mesmo canal (retomável)")
+        print("14. Mudar base de dados do Zotero")
         print("0. Sair")
         print("=" * 50)
 
@@ -289,6 +305,47 @@ def executar_menu_interativo(
                 )
             except Exception as exc:
                 print(f"❌ Erro ao seguir fio de citações: {exc}")
+        elif opcao == "14":
+            conhecidas_zot = getattr(config, "BIBLIOTECAS_ZOTERO_CONHECIDAS", [])
+            if conhecidas_zot:
+                print("\nBases de dados Zotero conhecidas:")
+                for idx, bib in enumerate(conhecidas_zot, start=1):
+                    print(f"  {idx}. {bib.nome} ({bib.caminho})")
+            else:
+                print("\nℹ️ Nenhuma base de dados Zotero configurada.")
+            escolha = input(
+                "\nNúmero, nome, caminho da pasta/zotero.sqlite ou 'desativado' (Enter mantém atual): "
+            ).strip()
+            if escolha:
+                if escolha.casefold() in {"desativado", "desativada", "none", "off", "nenhum", "nenhuma"}:
+                    bib_zotero = None
+                    catalogo_zotero = None
+                elif escolha.isdigit() and 1 <= int(escolha) <= len(conhecidas_zot):
+                    bib_zotero = conhecidas_zot[int(escolha) - 1]
+                    catalogo_zotero = main_mod._resolver_catalogo_zotero(bib_zotero.caminho)
+                else:
+                    nova_bib = main_mod._resolver_biblioteca_zotero(escolha)
+                    if nova_bib is not None:
+                        bib_zotero = nova_bib
+                        catalogo_zotero = main_mod._resolver_catalogo_zotero(bib_zotero.caminho)
+                    else:
+                        print(f"⚠️ Base de dados Zotero não encontrada: {escolha}")
+                        continue
+
+                writer = main_mod.ObsidianVaultWriter(
+                    vault_path,
+                    validar_links=validar_links,
+                    biblioteca_calibre=bib_calibre,
+                    catalogo_zotero=catalogo_zotero,
+                )
+                if bib_zotero is not None:
+                    qtd_itens = len(getattr(catalogo_zotero, "entradas", []) or [])
+                    print(
+                        f"✓ Base de dados Zotero atualizada para: {bib_zotero.nome} "
+                        f"({bib_zotero.caminho}) — {qtd_itens} itens."
+                    )
+                else:
+                    print("ℹ️ Zotero desativado.")
         elif opcao == "0":
             print("\nAté breve!")
             break

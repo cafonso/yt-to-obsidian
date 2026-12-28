@@ -8,15 +8,19 @@ import config
 from ui_shared import (
     MODOS_CONFERENCIA,
     OPCAO_CALIBRE_OUTRO,
+    OPCAO_ZOTERO_OUTRO,
     cofre_valido,
     descrever_zotero,
     inicializar_estado_app,
     limpar_cache_zotero_app,
     obter_biblioteca_calibre,
+    obter_biblioteca_zotero,
     obter_catalogo_zotero_app,
     obter_data_leitura,
     obter_vault_path,
     opcoes_calibre_labels,
+    opcoes_zotero_labels,
+    zotero_caminho_valido,
 )
 
 inicializar_estado_app()
@@ -56,6 +60,34 @@ with st.container(border=True):
             key="cfg_calibre_custom_input",
         ).strip()
         st.session_state["cfg_calibre_custom_path"] = caminho_custom
+
+    opcoes_zotero = opcoes_zotero_labels()
+    escolha_zot_atual = st.session_state.get("cfg_zotero_escolha", opcoes_zotero[0])
+    idx_zot_atual = (
+        opcoes_zotero.index(escolha_zot_atual) if escolha_zot_atual in opcoes_zotero else 0
+    )
+
+    escolha_zotero = st.selectbox(
+        "Base de dados Zotero",
+        options=opcoes_zotero,
+        index=idx_zot_atual,
+        key="cfg_zotero_select",
+    )
+    st.session_state["cfg_zotero_escolha"] = escolha_zotero
+
+    if escolha_zotero == OPCAO_ZOTERO_OUTRO:
+        caminho_zot_custom = st.text_input(
+            "Caminho da pasta ou zotero.sqlite do Zotero",
+            value=str(st.session_state.get("cfg_zotero_custom_path", "")),
+            key="cfg_zotero_custom_input",
+            help="Indique a pasta de dados do Zotero (que contém zotero.sqlite) ou o caminho direto para o ficheiro zotero.sqlite.",
+        ).strip()
+        st.session_state["cfg_zotero_custom_path"] = caminho_zot_custom
+        if caminho_zot_custom and not zotero_caminho_valido(caminho_zot_custom):
+            st.warning(
+                f"Ficheiro `zotero.sqlite` não encontrado em `{caminho_zot_custom}`.",
+                icon=":material/warning:",
+            )
 
 with st.container(border=True):
     st.subheader("Opções globais de processamento")
@@ -115,12 +147,18 @@ with st.container(border=True):
 
     catalogo_zotero = obter_catalogo_zotero_app()
     zotero_ativo, texto_zotero = descrever_zotero(catalogo_zotero)
+    biblioteca_zotero = obter_biblioteca_zotero()
+    rotulo_zotero = (
+        f"{biblioteca_zotero.nome} · {texto_zotero}"
+        if biblioteca_zotero and zotero_ativo
+        else texto_zotero
+    )
     biblioteca_calibre = obter_biblioteca_calibre()
     nome_calibre = biblioteca_calibre.nome if biblioteca_calibre else "Desativado"
 
     with st.container(horizontal=True):
         st.badge(
-            f"Zotero: {texto_zotero}",
+            f"Zotero: {rotulo_zotero}",
             icon=":material/check_circle:" if zotero_ativo else ":material/info:",
             color="green" if zotero_ativo else "gray",
         )

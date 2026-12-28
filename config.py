@@ -42,6 +42,12 @@ class BibliotecaCalibreConfig:
     url_nome: str = ""
 
 
+@dataclass(frozen=True)
+class BibliotecaZoteroConfig:
+    nome: str
+    caminho: Path
+
+
 def _parse_int(env: Mapping[str, str], chave: str, default: int, minimo: Optional[int] = None) -> int:
     bruto = env.get(chave)
     if bruto is None or str(bruto).strip() == "":
@@ -120,6 +126,8 @@ class AppSettings:
 
     zotero_data_dir: Optional[Path]
     zotero_ativado: bool
+    biblioteca_zotero_padrao: Optional[BibliotecaZoteroConfig]
+    bibliotecas_zotero_conhecidas: tuple[BibliotecaZoteroConfig, ...]
 
     profundidade_citacoes_padrao: int
 
@@ -177,6 +185,11 @@ def carregar_config(
         fonte.get("ZOTERO_ATIVADO", "1").strip().lower() not in {"0", "false", "nao", "não"}
         and zotero_dir is not None
     )
+    bib_zotero = (
+        BibliotecaZoteroConfig(nome="Principal", caminho=zotero_dir)
+        if zotero_dir is not None
+        else None
+    )
 
     return AppSettings(
         vault_path=cofre,
@@ -218,6 +231,8 @@ def carregar_config(
         pasta_cache_calibre_padrao=Path(fonte.get("CALIBRE_CACHE_DIR", ".cache")),
         zotero_data_dir=zotero_dir,
         zotero_ativado=zotero_ativado,
+        biblioteca_zotero_padrao=bib_zotero,
+        bibliotecas_zotero_conhecidas=(bib_zotero,) if bib_zotero else (),
         profundidade_citacoes_padrao=_parse_int(fonte, "PROFUNDIDADE_CITACOES_PADRAO", 2, minimo=0),
     )
 
@@ -278,5 +293,9 @@ PASTA_CACHE_CALIBRE_PADRAO = SETTINGS.pasta_cache_calibre_padrao
 
 ZOTERO_DATA_DIR: Path | None = SETTINGS.zotero_data_dir
 ZOTERO_ATIVADO = SETTINGS.zotero_ativado
+BIBLIOTECA_ZOTERO_PADRAO: BibliotecaZoteroConfig | None = SETTINGS.biblioteca_zotero_padrao
+BIBLIOTECAS_ZOTERO_CONHECIDAS: list[BibliotecaZoteroConfig] = list(
+    SETTINGS.bibliotecas_zotero_conhecidas
+)
 
 PROFUNDIDADE_CITACOES_PADRAO = SETTINGS.profundidade_citacoes_padrao
