@@ -19,6 +19,7 @@ temp_audio_*
 
 # Ficheiros de configuração local e chaves
 .env
+.ssh/
 cookies.txt
 *.token
 
