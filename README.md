@@ -190,8 +190,8 @@ E `uv run main.py --help` mostra todos os flags disponíveis (vídeo único, lis
 ### O que **não** deve ser versionado
 
 Já no `.gitignore`:
-- `.env` — caminhos locais e chaves
-- `.cache_llm/`, `.calnotes/`, `metadata.db` — caches e artefactos
+- `.env`, `.ssh/` — caminhos locais e chaves
+- `.cache/`, `.cache_llm/`, `.calnotes/`, `metadata.db` — caches e artefactos
 - `requirements_lock.txt` — artefacto derivado; o lockfile canónico é o `uv.lock` (versionado)
 
 ### Notas
@@ -354,8 +354,10 @@ Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*)
 
 ---
 
-### 8. Cache LLM e validação de links (depuração e rapidez)
+### 8. Cache LLM, observabilidade do pipeline e validação de links (depuração e rapidez)
 
+- `--estado-pipeline`: mostra o resumo do estado persistido por vídeo (passos concluídos, próximo passo, vídeos degradados e último erro) sem necessitar de chamadas a APIs.
+- `--estado-pipeline --apenas-problemas`: filtra apenas vídeos incompletos, degradados ou com erro.
 - `--sem-cache`: ignora a cache local (`.cache_llm/`) e força novas chamadas ao LLM.
 - `--so-cache`: corre apenas a partir da cache local (útil para testar alterações na escrita de notas Markdown sem gastar quota).
 - `--limpar-cache`: limpa a cache local do cofre antes de executar.
@@ -373,7 +375,7 @@ A interface usa navegação no topo (`st.navigation`) sem barra lateral fixa, or
 1. **Vídeos:** colar um ou vários URLs individuais (com opção de **Seguir fio de vídeos citados do mesmo canal**) e acompanhamento de progresso/logs em `st.status`.
 2. **Coleções:** gerar o MOC e processar playlists, disciplinas ou séries de forma incremental, com personalização recolhida por omissão.
 3. **Manutenção:** seletor de tarefa para **Sincronizar obras** (Calibre/Zotero, com simulação e tabela de alterações), **Cadeias de citações** e **Revisão interativa de entidades** (aprovar, rejeitar ou editar pares de `revisao.md` diretamente na interface).
-4. **Histórico:** consultar, pesquisar e filtrar todos os vídeos e conferências já integrados no cofre, com botões de 1 clique em cada linha para **pré-visualizar** a nota em Markdown abaixo da tabela (**Ver**) ou abrir diretamente no Obsidian (**Obsidian** via `obsidian://open?path=...`).
+4. **Histórico:** alternar entre **Histórico integrado** (consultar, pesquisar e filtrar vídeos e conferências com coluna de estado do pipeline, **pré-visualização** Markdown em **Ver** e abertura direta via `obsidian://open?path=...`) e **Estado do pipeline** (métricas agregadas e tabela filtrável de passos concluídos, próximo passo, vídeos degradados e últimos erros).
 5. **Configuração:** definir o caminho do cofre Obsidian (com validação imediata), selecionar a **Biblioteca Calibre** e a **Base de dados Zotero** (bibliotecas conhecidas, caminho personalizado para pasta/`zotero.sqlite` ou `Desativado`), ajustar opções globais de processamento (modo conferência/único, reprocessamento, validação de links, data do diário e profundidade das citações) e verificar o estado das integrações (Zotero, Calibre e modelos LLM).
 
 ## 🧪 Testes e Verificação de Tipagem
@@ -390,21 +392,24 @@ ty check
 
 ## 🏗️ Arquitetura
 
+> Para diagramas detalhados de camadas, fluxos de execução (vídeos, coleções, fios de meada) e regras internas de canonicalização e escrita segura, consultar [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
 ```
 .
 ├── .streamlit/
 │   └── config.toml               # Tema dual claro/escuro e espaçamento nativo Streamlit
 ├── AGENTS.md                     # Convenções e guardrails de desenvolvimento e testes
+├── ARCHITECTURE.md               # Documentação detalhada da arquitetura e diagramas Mermaid
 ├── analyzer.py                   # Orquestração da análise LLM (Map-Reduce, Scout, canonicalização)
 ├── app.py                        # Ponto de entrada da interface Streamlit (navegação no topo)
 ├── app_pages/
 │   ├── videos.py                 # Página de processamento de vídeos individuais e fios
 │   ├── colecoes.py               # Página de playlists, disciplinas e séries
 │   ├── manutencao.py             # Página de sincronização de obras, cadeias e revisão interativa
-│   ├── historico.py              # Página de consulta, pré-visualização e abertura de notas
+│   ├── historico.py              # Página de histórico integrado, pré-visualização e estado do pipeline
 │   └── configuracao.py           # Página de cofre, Calibre/Zotero, opções globais e estado
 ├── ui_shared.py                  # Estado partilhado, validação de cofre, catálogos e helpers da UI
-├── cache_local.py                # Cache de respostas LLM + estado do pipeline
+├── cache_local.py                # Cache de respostas LLM + estado do pipeline (`GestorEstadoPipeline`)
 ├── calibre_catalogo.py           # Leitura e cache do catálogo Calibre
 ├── calibre_enriquecimento.py     # Enriquecimento de obras com Calibre
 ├── calibre_integracao.py         # Integração e resolução de metadados Calibre
@@ -415,7 +420,7 @@ ty check
 ├── extrator.py                   # Extração de metadados, playlists, legendas e áudio (yt-dlp + Groq Whisper)
 ├── llm_cliente.py                # Cliente LLM com retry/backoff e cadeia de fallback (Gemini/Groq/DIT.ai)
 ├── lote_processamento.py         # Processamento em lote e estatísticas
-├── main.py                       # Ponto de entrada CLI (`--calibre`, `--zotero`, coleções, fios, etc.)
+├── main.py                       # Ponto de entrada CLI (`--calibre`, `--zotero`, `--estado-pipeline`, coleções, fios, etc.)
 ├── map_reduce.py                 # Pipeline Map-Reduce para vídeos longos contínuos
 ├── menu_cli.py                   # Menu interativo de terminal (opções 1–14)
 ├── models.py                     # Esquemas Pydantic para Structured Outputs e ColecaoMOC
@@ -424,7 +429,7 @@ ty check
 ├── regras.py                     # Regras puras de decisão (ex.: salto por histórico)
 ├── scripts/
 │   └── listar-modelos.py
-├── servicos.py                   # Camada de serviços (orquestração de vídeos, coleções, histórico e catálogos)
+├── servicos.py                   # Camada de serviços (vídeos, coleções, histórico, observabilidade e catálogos)
 ├── sincronizacao_obras_estado.py # Gestão de estado incremental da sincronização de obras
 ├── som-para-txt.py               # Utilitário auxiliar de transcrição local via faster-whisper
 ├── utils.py                      # Validadores de nomes de pessoas, organizações e utilitários
@@ -436,12 +441,14 @@ ty check
 │   ├── canais.py                 # Notas-índice por canal em Videos/Canais/
 │   ├── colecoes.py               # MOCs, notas numeradas e diários de coleções/playlists/disciplinas/séries
 │   ├── conferencias.py           # Palestras individuais, MOC e diário de conferências
-│   ├── core.py                   # Orquestração central, YAML, diários, absorção de notas pré-existentes e links
+│   ├── core.py                   # Orquestração central, escrita atómica e delegação para writers especializados
+│   ├── diario.py                 # Gestão de notas diárias (`YYYY-MM-DD.md`) e resumos em MOCs
 │   ├── entidades.py              # Notas de Pessoas, Organizações, Livros/Obras (+ Calibre/Zotero), Temas e Artefactos
+│   ├── markdown_utils.py         # Utilitários puros de YAML, nomes Windows/Obsidian, links e secções manuais
 │   └── videos.py                 # Notas de vídeo e resolução de vídeos citados
 ├── zotero_catalogo.py            # Leitura em snapshot (read-only) do catálogo Zotero
 ├── zotero_enriquecimento.py      # Cruzamento de obras/artigos citados com o catálogo Zotero
-└── tests/                        # Suíte pytest (228+ testes: unitários, integração, CLI e AppTest Streamlit)
+└── tests/                        # Suíte pytest (231+ testes: unitários, integração, CLI e AppTest Streamlit)
 ```
 
 ## 🗂️ Cofre Obsidian
@@ -449,9 +456,13 @@ ty check
 ```
 Videos/ (inclui Videos/Canais/ e subpastas por conferência ou coleção com respetivo MOC)
 Pessoas/, Organizações/, Livros/, Temas/, Artefactos/
+historico_processados.json — registo atómico dos vídeos integrados
 .canonicalizacao/ — estado por cofre, gerado automaticamente:
   aliases.yaml — dicionário de aliases (aprendido ao longo do tempo)
   decisoes.jsonl — auditoria de cada fusão
   revisao.md — pares ambíguos para confirmação manual
+.cache_llm/ — cache de respostas LLM e estado persistido do pipeline (`EstadoPipeline`)
+.fios_meada/ — estado retomável da travessia de fios de vídeos citados
+logs/ — registos de execução (`yt_obsidian.log`)
 YYYY-MM-DD.md (Notas diárias)
 ```

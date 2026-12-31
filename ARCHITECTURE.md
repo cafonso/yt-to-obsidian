@@ -56,8 +56,8 @@ flowchart TB
 
     subgraph VAULT["Camada de Persistência Obsidian"]
         FACADE["Fachada<br/>vault_writer.py"]
-        VCORE["vault/core.py"]
-        VMODS["vault/videos · conferencias · colecoes · entidades · canais · actualizar_fichas_obras"]
+        VCORE["vault/core.py · vault/markdown_utils.py"]
+        VMODS["vault/videos · conferencias · colecoes · diario · entidades · canais · actualizar_fichas_obras"]
     end
 
     subgraph DATA["Armazenamento & Serviços Externos"]
@@ -274,7 +274,7 @@ Aplicado no pós-processamento para os 5 tipos de entidade (`pessoa`, `artefacto
    - `decisoes.jsonl`: grava apenas decisões inéditas ou com mudança de estado para `(tipo, raw)` e aplica rotação automática ao atingir `DECISOES_MAX_BYTES` (**2 MB**, mantendo até `DECISOES_MAX_BACKUPS = 3` ficheiros `decisoes.1.jsonl`..`decisoes.3.jsonl`).
    - `revisao.md`: deduplica pela assinatura `- **tipo**: \`raw\` → \`canonical\`` (ignorando oscilações de score) e pode ser resolvido interativamente na página **Manutenção** do Streamlit.
 
-### 6.2 Escrita Segura, YAML e Preservação de Conteúdo (`vault/core.py` & `vault/colecoes.py`)
+### 6.2 Escrita Segura, YAML e Preservação de Conteúdo (`vault/core.py`, `vault/markdown_utils.py`, `vault/diario.py` & `vault/colecoes.py`)
 Para evitar corrupção de notas, quebra de `[[wikilinks]]` ou perda de edições manuais do utilizador no Obsidian:
 
 - **Sanitização de nomes de ficheiro (`limpar_nome_ficheiro`):**
@@ -320,14 +320,14 @@ Todos os modelos são classes **Pydantic v2** usadas quer para *Structured Outpu
 ### 8.1 Apresentação (CLI & Web)
 | Ficheiro | Responsabilidade |
 |---|---|
-| `main.py` | Ponto de entrada CLI (`argparse`): vídeo único, `--lista`, coleções, `--seguir-fio`, `--sincronizar-obras`, `--atualizar-cadeia-citacoes`, flags de cache e seleção `--calibre`/`--zotero`. |
+| `main.py` | Ponto de entrada CLI (`argparse`): vídeo único, `--lista`, coleções, `--seguir-fio`, `--sincronizar-obras`, `--atualizar-cadeia-citacoes`, `--estado-pipeline` (`--apenas-problemas`), flags de cache e seleção `--calibre`/`--zotero`. |
 | `menu_cli.py` | Menu interativo de terminal (opções `1` a `14` com numeração estável). |
 | `app.py` | Ponto de entrada da interface web **Streamlit** (`st.navigation` no topo, 5 páginas). |
 | `ui_shared.py` | Estado partilhado de sessão (`st.session_state`), validação de cofre, cache de catálogos (`@st.cache_resource`) e helpers comuns. |
 | `app_pages/videos.py` | Submissão de um ou vários URLs e modo de seguimento de fios do mesmo canal. |
 | `app_pages/colecoes.py` | Criação de MOC e processamento incremental de playlists, disciplinas e séries. |
 | `app_pages/manutencao.py` | Sincronização de obras (Calibre/Zotero), atualização de cadeias de citações e revisão interativa de `revisao.md`. |
-| `app_pages/historico.py` | Consulta/pesquisa do histórico, pré-visualização Markdown e abertura via `obsidian://open`. |
+| `app_pages/historico.py` | Consulta/pesquisa do histórico integrado (com pré-visualização Markdown e abertura via `obsidian://open`) e vista de observabilidade **Estado do pipeline** (métricas, filtros, passos, degradados e erros). |
 | `app_pages/configuracao.py` | Configuração do cofre, bibliotecas Calibre/Zotero, opções globais e diagnóstico de integrações. |
 
 ### 8.2 Serviços, Orquestração e Regras
@@ -349,7 +349,7 @@ Todos os modelos são classes **Pydantic v2** usadas quer para *Structured Outpu
 | `llm_cliente.py` | Retry/backoff, `QuotaExhaustedError` e cadeia de fallback Gemini → Gemini Lite → Groq → DIT.ai. |
 | `conferencias_scout.py` | Preparação de contexto (capítulos ou transcrição em janelas de 30s), execução do Scout e análise individual de palestras. |
 | `map_reduce.py` | Fatiamento de transcrições/áudio em chunks (~30 min, respeitando capítulos), análise por segmento e síntese global com fallback local. |
-| `cache_local.py` | `CacheLocalLLM` (armazenamento JSON indexado por SHA-256) e `GestorEstadoPipeline`. |
+| `cache_local.py` | `CacheLocalLLM` (armazenamento JSON indexado por SHA-256) e `GestorEstadoPipeline` (incluindo `listar_estados()` para observabilidade). |
 | `canonicalizer.py` | Resolução determinística de entidades em 3 etapas: normalização → `aliases.yaml` → fuzzy matching (`rapidfuzz`) com *blocking* por último token; auditoria em `decisoes.jsonl` e fila de revisão em `revisao.md`. |
 
 ### 8.4 Enriquecimento Bibliográfico (Calibre & Zotero)
@@ -365,7 +365,9 @@ Todos os modelos são classes **Pydantic v2** usadas quer para *Structured Outpu
 | Ficheiro | Responsabilidade |
 |---|---|
 | `vault_writer.py` | Fachada de compatibilidade que re-exporta `ObsidianVaultWriter` e utilitários públicos. |
-| `vault/core.py` | Núcleo de escrita: sanitização de nomes compatíveis com Windows e `[[wikilinks]]`, serialização YAML segura, gestão de diários `YYYY-MM-DD.md`, absorção de notas pré-existentes e preservação de secções manuais. |
+| `vault/core.py` | Orquestrador central magro: escrita atómica tolerante a locks no Windows, ponte de enriquecimento Calibre, persistência de entidades relacionadas e delegação para writers especializados. |
+| `vault/markdown_utils.py` | Utilitários puros de YAML, Markdown, sanitização de nomes para Windows/`[[wikilinks]]`, validação assíncrona de links e preservação de secções manuais/notas pré-existentes. |
+| `vault/diario.py` | `DiarioWriter`: formatação de entradas de diário (`YYYY-MM-DD.md`), inserção antes de `# Resenha do dia` e upsert de resumos em MOCs de coleções. |
 | `vault/videos.py` | Geração de notas de vídeo, resolução de vídeos citados contra o histórico e construção da árvore `## 🕸️ Cadeia de Vídeos Citados`. |
 | `vault/conferencias.py` | Geração de subpastas de conferência, notas individuais por palestra, MOC da conferência e registo diário. |
 | `vault/colecoes.py` | `ColecoesWriter` e `construir_colecao_moc`: MOCs com tabela de progresso, notas numeradas e suporte a itens bónus. |
