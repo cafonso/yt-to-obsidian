@@ -27,7 +27,9 @@ from servicos import (
     atualizar_cadeias_citacoes as atualizar_cadeias_citacoes,
     carregar_historico as carregar_historico,
     criar_cache_local as _criar_cache_local,
+    formatar_relatorio_estados_pipeline as formatar_relatorio_estados_pipeline,
     gravar_historico as gravar_historico,
+    listar_estados_pipeline as listar_estados_pipeline,
     processar_colecao as processar_colecao,
     processar_fio_mesmo_canal as processar_fio_mesmo_canal,
     processar_um_video as processar_um_video,
@@ -442,6 +444,16 @@ def main() -> None:
             "--profundidade-citacoes (retomável; respeita --max-videos)"
         ),
     )
+    parser.add_argument(
+        "--estado-pipeline",
+        action="store_true",
+        help="Mostra o resumo do estado persistido do pipeline por vídeo (passos, degradados e erros)",
+    )
+    parser.add_argument(
+        "--apenas-problemas",
+        action="store_true",
+        help="Com --estado-pipeline, lista apenas vídeos incompletos, degradados ou com erro",
+    )
     
     args = parser.parse_args()
 
@@ -450,6 +462,19 @@ def main() -> None:
         logger = configurar_logging(str(vault_path))
     except Exception as exc:
         print(f"⚠️ Logging não configurado em {vault_path}: {exc}", file=sys.stderr)
+
+    if args.estado_pipeline:
+        estados = listar_estados_pipeline(
+            vault_path=vault_path,
+            apenas_problemas=args.apenas_problemas,
+        )
+        print(
+            formatar_relatorio_estados_pipeline(
+                estados,
+                apenas_problemas=args.apenas_problemas,
+            )
+        )
+        return
 
     bib_calibre = _resolver_biblioteca_calibre(args.calibre)
     cache = _criar_cache_local(str(vault_path), sem_cache=args.sem_cache, so_cache=args.so_cache)

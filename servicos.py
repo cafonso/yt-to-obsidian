@@ -17,8 +17,9 @@ from urllib.parse import parse_qs, urlparse
 
 import config
 from analyzer import QuotaExhaustedError, VideoAnalyzer
-from cache_local import CacheLocalLLM
+from cache_local import CacheLocalLLM, GestorEstadoPipeline
 from extrator import YouTubeExtractor, extrair_id_youtube
+from models import EstadoPipeline
 from pkm_grouping_threads import (
     JsonThreadStateStore,
     ThreadNodeTask,
@@ -108,6 +109,89 @@ def criar_cache_local(
         ativo=ativo,
         apenas_leitura=so_cache and not sem_cache,
     )
+
+
+def classificar_estado_pipeline(estado: Optional[EstadoPipeline]) -> str:
+    """Devolve um rótulo legível para o estado de execução de um vídeo."""
+    if estado is None:
+        return "—"
+    if not estado.concluido:
+        return "❌ Erro" if estado.erro_ultimo_passo else "⏳ Incompleto"
+    if estado.degradado:
+        return "⚡ Degradado"
+    return "✅ Concluído"
+
+
+def resumir_estados_pipeline(estados: list[EstadoPipeline]) -> dict[str, int]:
+    """Agrega contadores de observabilidade sobre uma lista de `EstadoPipeline`."""
+    concluidos = sum(1 for e in estados if e.concluido and not e.degradado)
+    degradados = sum(1 for e in estados if e.concluido and e.degradado)
+    com_erro = sum(1 for e in estados if not e.concluido and bool(e.erro_ultimo_passo))
+    incompletos = sum(1 for e in estados if not e.concluido and not e.erro_ultimo_passo)
+    return {
+        "total": len(estados),
+        "concluidos": concluidos,
+        "degradados": degradados,
+        "com_erro": com_erro,
+        "incompletos": incompletos,
+        "problemas": degradados + com_erro + incompletos,
+    }
+
+
+def listar_estados_pipeline(
+    vault_path: Optional[str | Path] = None,
+    *,
+    apenas_problemas: bool = False,
+) -> list[EstadoPipeline]:
+    """Lista os estados persistidos do pipeline na cache do cofre (modo apenas leitura)."""
+    cache = CacheLocalLLM(vault_path=vault_path, ativo=True, apenas_leitura=True)
+    estados = GestorEstadoPipeline(cache).listar_estados()
+    if apenas_problemas:
+        estados = [
+            e for e in estados
+            if (not e.concluido) or e.degradado or bool(e.erro_ultimo_passo)
+        ]
+    return estados
+
+
+def formatar_relatorio_estados_pipeline(
+    estados: list[EstadoPipeline],
+    *,
+    apenas_problemas: bool = False,
+) -> str:
+    """Formata um resumo legível do estado do pipeline para saída CLI."""
+    resumo = resumir_estados_pipeline(estados)
+    if not estados:
+        if apenas_problemas:
+            return "✓ Nenhum vídeo incompleto, degradado ou com erro registado no estado do pipeline."
+        return "ℹ️ Nenhum estado de pipeline encontrado na cache deste cofre."
+
+    linhas = [
+        "📊 Estado do Pipeline por Vídeo",
+        (
+            f"   Total: {resumo['total']} | "
+            f"✅ Concluídos: {resumo['concluidos']} | "
+            f"⚡ Degradados: {resumo['degradados']} | "
+            f"⏳ Incompletos: {resumo['incompletos']} | "
+            f"❌ Com erro: {resumo['com_erro']}"
+        ),
+        "",
+    ]
+    for e in estados:
+        rotulo = classificar_estado_pipeline(e)
+        titulo = (e.titulo or "(sem título)").strip()
+        passos = " → ".join(e.passos_concluidos) if e.passos_concluidos else "nenhum"
+        ts = (e.timestamp_ultima_execucao or "-")[:19].replace("T", " ")
+        linhas.append(f"- {rotulo} [{e.video_id}] {titulo}")
+        detalhe = f"  Passos: {passos}"
+        if e.passo_seguinte:
+            detalhe += f" | Próximo: {e.passo_seguinte}"
+        detalhe += f" | Atualizado: {ts}"
+        linhas.append(detalhe)
+        if e.erro_ultimo_passo:
+            linhas.append(f"  Último erro: {e.erro_ultimo_passo}")
+
+    return "\n".join(linhas)
 
 
 def resolver_biblioteca_calibre(

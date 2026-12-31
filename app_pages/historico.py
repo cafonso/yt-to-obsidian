@@ -20,8 +20,102 @@ render_resumo_cofre()
 vault_path = obter_vault_path()
 caminho_hist = servicos.resolver_caminho_historico(vault_path)
 historico = servicos.carregar_historico(caminho_hist)
+estados_pipeline = servicos.listar_estados_pipeline(vault_path)
+estados_por_id = {e.video_id: e for e in estados_pipeline}
+resumo_pipeline = servicos.resumir_estados_pipeline(estados_pipeline)
 
-if not historico:
+VISTA_HISTORICO = "Histórico integrado"
+VISTA_PIPELINE = "Estado do pipeline"
+
+vista_ativa = st.segmented_control(
+    "Vista",
+    options=[VISTA_HISTORICO, VISTA_PIPELINE],
+    default=VISTA_HISTORICO,
+    selection_mode="single",
+    label_visibility="collapsed",
+    key="historico_vista_control",
+) or VISTA_HISTORICO
+
+if vista_ativa == VISTA_PIPELINE:
+    if not estados_pipeline:
+        st.info(
+            "Ainda não existem estados de pipeline persistidos na cache deste cofre.",
+            icon=":material/info:",
+        )
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Total", resumo_pipeline["total"])
+        c2.metric("Concluídos", resumo_pipeline["concluidos"])
+        c3.metric("Degradados", resumo_pipeline["degradados"])
+        c4.metric(
+            "Incompletos / Erro",
+            resumo_pipeline["incompletos"] + resumo_pipeline["com_erro"],
+        )
+
+        @st.fragment
+        def _render_pipeline_filtravel() -> None:
+            col_pesq, col_est = st.columns([2.2, 1.0], vertical_alignment="bottom")
+            with col_pesq:
+                pesquisa_p = st.text_input(
+                    "Pesquisar no estado do pipeline",
+                    placeholder="Filtrar por título, ID ou mensagem de erro...",
+                    key="pipeline_pesquisa_input",
+                    label_visibility="collapsed",
+                ).strip().lower()
+            with col_est:
+                filtro_est = st.selectbox(
+                    "Estado",
+                    options=["Todos", "Incompletos / Erro", "Degradados", "Concluídos"],
+                    index=0,
+                    key="pipeline_estado_select",
+                    label_visibility="collapsed",
+                )
+
+            linhas_pipeline = []
+            for e in estados_pipeline:
+                if filtro_est == "Incompletos / Erro" and e.concluido:
+                    continue
+                if filtro_est == "Degradados" and not e.degradado:
+                    continue
+                if filtro_est == "Concluídos" and (not e.concluido or e.degradado):
+                    continue
+
+                titulo_e = e.titulo or "(sem título)"
+                erro_e = e.erro_ultimo_passo or ""
+                if pesquisa_p and not (
+                    pesquisa_p in titulo_e.lower()
+                    or pesquisa_p in e.video_id.lower()
+                    or pesquisa_p in erro_e.lower()
+                ):
+                    continue
+
+                passos_str = " → ".join(e.passos_concluidos) if e.passos_concluidos else "—"
+                ts_str = (e.timestamp_ultima_execucao or "—")[:19].replace("T", " ")
+                linhas_pipeline.append(
+                    {
+                        "Estado": servicos.classificar_estado_pipeline(e),
+                        "ID": e.video_id,
+                        "Título": titulo_e,
+                        "Passos": passos_str,
+                        "Próximo passo": e.passo_seguinte or "—",
+                        "Último erro": erro_e or "—",
+                        "Última execução": ts_str,
+                    }
+                )
+
+            st.caption(
+                f"A mostrar {len(linhas_pipeline)} de {len(estados_pipeline)} estado(s) do pipeline."
+            )
+            st.dataframe(
+                linhas_pipeline,
+                width="stretch",
+                hide_index=True,
+                key="pipeline_estados_tabela",
+                alt="Estado persistido do pipeline por vídeo",
+            )
+
+        _render_pipeline_filtravel()
+elif not historico:
     st.info(
         f"Ainda não existem vídeos registados em `{caminho_hist.name}`.",
         icon=":material/info:",
@@ -31,6 +125,7 @@ else:
         {
             "Ver": ":material/visibility: Ver",
             "Obsidian": ":material/open_in_new: Abrir",
+            "Estado": servicos.classificar_estado_pipeline(estados_por_id.get(vid)),
             "ID": vid,
             "Título": info.get("titulo", "-"),
             "Canal": info.get("canal", "-"),
@@ -170,6 +265,26 @@ else:
                     f"Canal: `{registo['Canal']}` · Data: `{registo['Data']}` · "
                     f"Nota: `{caminho_nota if caminho_nota else '-'}`"
                 )
+
+                estado_vid = estados_por_id.get(str(registo["ID"]))
+                if estado_vid is not None:
+                    passos_txt = (
+                        " → ".join(estado_vid.passos_concluidos)
+                        if estado_vid.passos_concluidos
+                        else "nenhum"
+                    )
+                    resumo_est = (
+                        f"Pipeline: **{servicos.classificar_estado_pipeline(estado_vid)}** · "
+                        f"Passos: `{passos_txt}`"
+                    )
+                    if estado_vid.passo_seguinte:
+                        resumo_est += f" · Próximo: `{estado_vid.passo_seguinte}`"
+                    st.caption(resumo_est)
+                    if estado_vid.erro_ultimo_passo:
+                        st.warning(
+                            f"Último erro registado: {estado_vid.erro_ultimo_passo}",
+                            icon=":material/warning:",
+                        )
 
                 if caminho_nota is not None and caminho_nota.is_file():
                     try:

@@ -246,3 +246,40 @@ class GestorEstadoPipeline:
             passo_concluido="scout",
             proximo_passo=proximo_passo,
         )
+
+    def listar_estados(self) -> list[EstadoPipeline]:
+        """Lista todos os `EstadoPipeline` persistidos na cache, do mais recente ao mais antigo."""
+        cache_dir = self.cache.cache_dir
+        if not cache_dir.exists():
+            return []
+
+        por_video: dict[str, EstadoPipeline] = {}
+        for meta_path in cache_dir.glob("*.meta.json"):
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(meta, dict) or meta.get("etapa") != "pipeline_estado":
+                continue
+
+            chave = meta_path.name[: -len(".meta.json")]
+            json_path = self.cache._caminho_json(chave)
+            if not json_path.exists():
+                continue
+
+            try:
+                estado = EstadoPipeline.model_validate_json(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+
+            existente = por_video.get(estado.video_id)
+            ts_novo = estado.timestamp_ultima_execucao or ""
+            ts_antigo = (existente.timestamp_ultima_execucao or "") if existente else ""
+            if existente is None or ts_novo >= ts_antigo:
+                por_video[estado.video_id] = estado
+
+        return sorted(
+            por_video.values(),
+            key=lambda e: (e.timestamp_ultima_execucao or "", e.video_id),
+            reverse=True,
+        )
