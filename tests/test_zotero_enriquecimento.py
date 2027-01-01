@@ -260,3 +260,152 @@ def test_catalogo_zotero_fallback_url_de_anexo_link_web(tmp_path: Path):
     entrada, _score = match
     assert entrada.item_type == "blogPost"
     assert entrada.url == "https://exemplo.com/ensaio"
+    assert entrada.anexos_snapshot == []
+
+
+def test_nota_de_obra_com_snapshot_html_sem_pdf_mostra_zotero_e_browser(tmp_path: Path):
+    zotero_dir = tmp_path / "zotero"
+    vault_dir = tmp_path / "vault"
+    _criar_base_zotero_teste(zotero_dir)
+
+    conn = sqlite3.connect(zotero_dir / "zotero.sqlite")
+    try:
+        conn.executescript(
+            """
+            INSERT INTO items VALUES (50, 4, 'SNAPITEM1', '2026-12-03 00:00:00');
+            INSERT INTO items VALUES (51, 3, 'SNAPATT1', '2026-12-03 00:00:00');
+            INSERT INTO itemDataValues VALUES
+                (30, 'Learn more programming languages', 'learn more programming languages'),
+                (31, 'https://registerspill.thorstenball.com/p/learn-more', 'https://registerspill.thorstenball.com/p/learn-more');
+            INSERT INTO itemData VALUES (50, 1, 30), (50, 4, 31);
+            INSERT INTO itemAttachments VALUES (51, 50, 1, 'text/html', 'storage:learn-more.html');
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    pasta_snap = zotero_dir / "storage" / "SNAPATT1"
+    pasta_snap.mkdir(parents=True, exist_ok=True)
+    ficheiro_snap = pasta_snap / "learn-more.html"
+    ficheiro_snap.write_text("<html><body>Snapshot teste</body></html>", encoding="utf-8")
+
+    catalogo = CatalogoZotero(zotero_dir=zotero_dir)
+    catalogo.carregar()
+
+    writer = ObsidianVaultWriter(
+        vault_path=str(vault_dir),
+        validar_links=False,
+        catalogo_zotero=catalogo,
+    )
+    dados_video = {
+        "titulo": "Linguagens de Programação",
+        "canal": "Canal Dev",
+        "canal_url": "https://www.youtube.com/@canaldev",
+        "data": "2026-12-06",
+        "url": "https://www.youtube.com/watch?v=testSnapWeb1",
+        "descricao": "",
+    }
+
+    writer.salvar_video(
+        dados_video,
+        _analise_com_obra("Learn more programming languages", criador="Thorsten Ball"),
+        data_leitura="2026-12-06",
+    )
+
+    notas_obras = list((vault_dir / "Livros").glob("*.md"))
+    assert len(notas_obras) == 1
+    conteudo = notas_obras[0].read_text(encoding="utf-8")
+
+    uri_esperado = ficheiro_snap.resolve().as_uri()
+    assert (
+        f"- **Snapshot:** [Abrir no Zotero](zotero://select/library/items/SNAPATT1) · "
+        f"[Abrir no browser]({uri_esperado})"
+    ) in conteudo
+    assert "**PDF (comentários):**" not in conteudo
+
+
+def test_nota_de_obra_com_pdf_e_snapshot_prefere_pdf(tmp_path: Path):
+    zotero_dir = tmp_path / "zotero"
+    vault_dir = tmp_path / "vault"
+    _criar_base_zotero_teste(zotero_dir)
+
+    # Adiciona também um snapshot HTML ao item 10 (que já tem o PDF ATTKEY1)
+    conn = sqlite3.connect(zotero_dir / "zotero.sqlite")
+    try:
+        conn.executescript(
+            """
+            INSERT INTO items VALUES (21, 3, 'SNAPARXIV1', '2024-01-01 00:00:00');
+            INSERT INTO itemAttachments VALUES (21, 10, 1, 'text/html', 'storage:1803.html');
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    pasta_snap = zotero_dir / "storage" / "SNAPARXIV1"
+    pasta_snap.mkdir(parents=True, exist_ok=True)
+    (pasta_snap / "1803.html").write_text("<html><body>arXiv abstract</body></html>", encoding="utf-8")
+
+    catalogo = CatalogoZotero(zotero_dir=zotero_dir)
+    catalogo.carregar()
+
+    writer = ObsidianVaultWriter(
+        vault_path=str(vault_dir),
+        validar_links=False,
+        catalogo_zotero=catalogo,
+    )
+    dados_video = {
+        "titulo": "Embeddings de Código",
+        "canal": "Canal IA",
+        "canal_url": "https://www.youtube.com/@canalia",
+        "data": "2026-12-06",
+        "url": "https://www.youtube.com/watch?v=testPdfSobreSnap",
+        "descricao": "",
+    }
+
+    writer.salvar_video(
+        dados_video,
+        _analise_com_obra("code2vec: Learning Distributed Representations of Code"),
+        data_leitura="2026-12-06",
+    )
+
+    notas_obras = list((vault_dir / "Livros").glob("*.md"))
+    assert len(notas_obras) == 1
+    conteudo = notas_obras[0].read_text(encoding="utf-8")
+
+    assert "- **PDF (comentários):** [Abrir PDF no Zotero](zotero://open-pdf/library/items/ATTKEY1)" in conteudo
+    assert "- **Snapshot:**" not in conteudo
+
+
+def test_snapshot_sem_ficheiro_local_mostra_apenas_link_zotero(tmp_path: Path):
+    from zotero_enriquecimento import formatar_seccao_zotero
+
+    zotero_dir = tmp_path / "zotero"
+    _criar_base_zotero_teste(zotero_dir)
+
+    conn = sqlite3.connect(zotero_dir / "zotero.sqlite")
+    try:
+        conn.executescript(
+            """
+            INSERT INTO items VALUES (60, 4, 'SNAPMISS1', '2026-12-04 00:00:00');
+            INSERT INTO items VALUES (61, 3, 'SNAPATT2', '2026-12-04 00:00:00');
+            INSERT INTO itemDataValues VALUES (40, 'Página Sem Ficheiro Local', 'pagina sem ficheiro local');
+            INSERT INTO itemData VALUES (60, 1, 40);
+            INSERT INTO itemAttachments VALUES (61, 60, 1, 'text/html', 'storage:em_falta.html');
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    catalogo = CatalogoZotero(zotero_dir=zotero_dir)
+    catalogo.carregar()
+
+    match = catalogo.corresponder("Página Sem Ficheiro Local")
+    assert match is not None
+    entrada, _ = match
+    seccao = formatar_seccao_zotero(entrada)
+
+    assert "- **Snapshot:** [Abrir no Zotero](zotero://select/library/items/SNAPATT2)\n" in seccao
+    assert "Abrir no browser" not in seccao

@@ -360,7 +360,7 @@ Todos os modelos são classes **Pydantic v2** usadas quer para *Structured Outpu
 | `calibre_enriquecimento.py` | Cruzamento de obras citadas com o catálogo Calibre e geração de links `calibre://`. |
 | `calibre_integracao.py` | Resolução resiliente do contexto Calibre (com fallback para snapshot em cache se a biblioteca estiver offline). |
 | `zotero_catalogo.py` | Leitura segura de `zotero.sqlite` via cópia temporária (*snapshot read-only*) para evitar *locks* do Zotero em execução. |
-| `zotero_enriquecimento.py` | Cruzamento de artigos/papers/livros citados com o catálogo Zotero e respetivos anexos PDF. |
+| `zotero_enriquecimento.py` | Cruzamento de artigos/papers/livros/páginas web citados com o catálogo Zotero e respetivos anexos PDF (ou snapshots HTML quando não há PDF). |
 
 ### 8.5 Escrita no Cofre Obsidian (`vault_writer.py` & `vault/`)
 | Ficheiro | Responsabilidade |

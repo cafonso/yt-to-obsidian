@@ -26,6 +26,7 @@ TIPOS_ACADEMICOS_PADRAO = (
     "conferencePaper",
     "webpage",
     "blogPost",
+    "forumPost",
     "magazineArticle",
     "newspaperArticle",
     "document",
@@ -43,6 +44,16 @@ class AnexoPdfZotero:
 
 
 @dataclass
+class AnexoSnapshotZotero:
+    att_key: str
+    titulo_ficheiro: str
+    uri_zotero: str
+    caminho_local: Optional[str]
+    existe_localmente: bool
+    link_mode: int
+
+
+@dataclass
 class EntradaZotero:
     item_id: int
     key: str
@@ -53,6 +64,7 @@ class EntradaZotero:
     doi: str = ""
     url: str = ""
     anexos_pdf: list[AnexoPdfZotero] = field(default_factory=list)
+    anexos_snapshot: list[AnexoSnapshotZotero] = field(default_factory=list)
     data_adicao: str = ""
 
     @property
@@ -72,6 +84,25 @@ class EntradaZotero:
             if anexo.existe_localmente and anexo.caminho_local:
                 return anexo.caminho_local
         return self.anexos_pdf[0].caminho_local
+
+    @property
+    def snapshot_principal(self) -> Optional[AnexoSnapshotZotero]:
+        if not self.anexos_snapshot:
+            return None
+        for anexo in self.anexos_snapshot:
+            if anexo.existe_localmente:
+                return anexo
+        return self.anexos_snapshot[0]
+
+    @property
+    def uri_snapshot_principal(self) -> Optional[str]:
+        snap = self.snapshot_principal
+        return snap.uri_zotero if snap is not None else None
+
+    @property
+    def caminho_snapshot_principal(self) -> Optional[str]:
+        snap = self.snapshot_principal
+        return snap.caminho_local if snap is not None else None
 
 
 def _normalizar_texto(texto: str) -> str:
@@ -118,17 +149,25 @@ def _limpar_data_zotero(valor_data: Optional[str]) -> str:
     return valor_data.strip()
 
 
-def _resolver_caminho_pdf(zotero_dir: Path, att_key: str, link_mode: int, raw_path: Optional[str]) -> tuple[str, Optional[str], bool]:
+def _resolver_caminho_anexo(
+    zotero_dir: Path,
+    att_key: str,
+    link_mode: int,
+    raw_path: Optional[str],
+    *,
+    extensao_padrao: str = ".pdf",
+    padrao_glob: str = "*.pdf",
+) -> tuple[str, Optional[str], bool]:
     """
-    Resolve nome do ficheiro, caminho local e existência do PDF no Zotero.
-    - link_mode == 1: ficheiro em `storage/<att_key>/<nome>` (ou primeiro `.pdf` na pasta `<att_key>`).
+    Resolve nome do ficheiro, caminho local e existência de um anexo (PDF ou snapshot HTML) no Zotero.
+    - link_mode in (0, 1): ficheiro em `storage/<att_key>/<nome>` (ou primeiro ficheiro correspondente na pasta).
     - link_mode == 2: ficheiro ligado num caminho local arbitrário.
     """
     pasta_storage = zotero_dir / "storage" / att_key
-    nome_ficheiro = f"{att_key}.pdf"
+    nome_ficheiro = f"{att_key}{extensao_padrao}"
     caminho_resolvido: Optional[Path] = None
 
-    if link_mode == 1:
+    if link_mode in (0, 1):
         if raw_path and raw_path.startswith("storage:"):
             nome_rel = raw_path.split("storage:", 1)[1].strip().lstrip("/\\")
             if nome_rel:
@@ -136,10 +175,10 @@ def _resolver_caminho_pdf(zotero_dir: Path, att_key: str, link_mode: int, raw_pa
                 caminho_resolvido = pasta_storage / nome_rel
 
         if (not caminho_resolvido or not caminho_resolvido.exists()) and pasta_storage.is_dir():
-            pdfs = sorted(pasta_storage.glob("*.pdf"))
-            if pdfs:
-                caminho_resolvido = pdfs[0]
-                nome_ficheiro = pdfs[0].name
+            candidatos = sorted(pasta_storage.glob(padrao_glob))
+            if candidatos:
+                caminho_resolvido = candidatos[0]
+                nome_ficheiro = candidatos[0].name
     elif link_mode == 2 and raw_path:
         caminho_resolvido = Path(raw_path)
         nome_ficheiro = caminho_resolvido.name or nome_ficheiro
@@ -149,6 +188,32 @@ def _resolver_caminho_pdf(zotero_dir: Path, att_key: str, link_mode: int, raw_pa
         nome_ficheiro,
         str(caminho_resolvido) if caminho_resolvido else None,
         existe,
+    )
+
+
+def _resolver_caminho_pdf(
+    zotero_dir: Path, att_key: str, link_mode: int, raw_path: Optional[str]
+) -> tuple[str, Optional[str], bool]:
+    return _resolver_caminho_anexo(
+        zotero_dir,
+        att_key,
+        link_mode,
+        raw_path,
+        extensao_padrao=".pdf",
+        padrao_glob="*.pdf",
+    )
+
+
+def _resolver_caminho_snapshot(
+    zotero_dir: Path, att_key: str, link_mode: int, raw_path: Optional[str]
+) -> tuple[str, Optional[str], bool]:
+    return _resolver_caminho_anexo(
+        zotero_dir,
+        att_key,
+        link_mode,
+        raw_path,
+        extensao_padrao=".html",
+        padrao_glob="*.htm*",
     )
 
 
@@ -284,6 +349,41 @@ class CatalogoZotero:
                             )
                         )
 
+                    snapshots_rows = conn.execute(
+                        """
+                        SELECT i_att.key AS att_key, ia.linkMode, ia.contentType, ia.path
+                        FROM itemAttachments ia
+                        JOIN items i_att ON i_att.itemID = ia.itemID
+                        WHERE ia.parentItemID = ?
+                          AND LOWER(COALESCE(ia.contentType, '')) = 'text/html'
+                          AND ia.linkMode IN (0, 1, 2)
+                          AND i_att.itemID NOT IN (SELECT itemID FROM deletedItems)
+                        ORDER BY i_att.itemID ASC
+                        """,
+                        (row["itemID"],),
+                    ).fetchall()
+
+                    anexos_snapshot: list[AnexoSnapshotZotero] = []
+                    for att in snapshots_rows:
+                        att_key = att["att_key"]
+                        link_mode = int(att["linkMode"] if att["linkMode"] is not None else 1)
+                        nome_ficheiro, caminho_local, existe = _resolver_caminho_snapshot(
+                            zotero_dir=zotero_dir,
+                            att_key=att_key,
+                            link_mode=link_mode,
+                            raw_path=att["path"],
+                        )
+                        anexos_snapshot.append(
+                            AnexoSnapshotZotero(
+                                att_key=att_key,
+                                titulo_ficheiro=nome_ficheiro,
+                                uri_zotero=f"zotero://select/library/items/{att_key}",
+                                caminho_local=caminho_local,
+                                existe_localmente=existe,
+                                link_mode=link_mode,
+                            )
+                        )
+
                     url_item = _normalizar_url_web(row["url"])
                     if not url_item:
                         links_rows = conn.execute(
@@ -321,6 +421,7 @@ class CatalogoZotero:
                             doi=_normalizar_doi(row["doi"] or ""),
                             url=url_item,
                             anexos_pdf=anexos_pdf,
+                            anexos_snapshot=anexos_snapshot,
                             data_adicao=str(row["date_added"] or "").strip(),
                         )
                     )
@@ -437,6 +538,8 @@ class CatalogoZotero:
                 **asdict(entrada),
                 "uri_pdf_principal": entrada.uri_pdf_principal,
                 "caminho_pdf_principal": entrada.caminho_pdf_principal,
+                "uri_snapshot_principal": entrada.uri_snapshot_principal,
+                "caminho_snapshot_principal": entrada.caminho_snapshot_principal,
             }
             for entrada in self.entradas
         ]

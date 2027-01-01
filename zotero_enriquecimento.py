@@ -60,6 +60,7 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
         "conferencePaper": "Conferência",
         "webpage": "Página web",
         "blogPost": "Blog",
+        "forumPost": "Fórum",
         "magazineArticle": "Artigo de revista",
         "newspaperArticle": "Artigo de jornal",
         "document": "Documento",
@@ -86,5 +87,13 @@ def formatar_seccao_zotero(entrada: EntradaZotero) -> str:
     uri_pdf = entrada.uri_pdf_principal
     if uri_pdf:
         linhas.append(f"- **PDF (comentários):** [Abrir PDF no Zotero]({uri_pdf})")
+    else:
+        snapshot = getattr(entrada, "snapshot_principal", None)
+        if snapshot is not None:
+            partes_snap = [f"[Abrir no Zotero]({snapshot.uri_zotero})"]
+            if snapshot.existe_localmente and snapshot.caminho_local:
+                uri_local = Path(snapshot.caminho_local).resolve().as_uri()
+                partes_snap.append(f"[Abrir no browser]({uri_local})")
+            linhas.append(f"- **Snapshot:** {' · '.join(partes_snap)}")
 
     return "\n".join(linhas) + "\n"
