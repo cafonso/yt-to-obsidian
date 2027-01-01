@@ -124,15 +124,18 @@ ZOTERO_DATA_DIR=D:\discoj\documentos\Zotero
 # CANON_THRESHOLD_REVISAO=85
 
 # --- Vídeos longos / Map-Reduce (opcional) ---
-# LIMIAR_VIDEO_LONGO=2700       # segundos (45 min)
-# DURACAO_CHUNK=1800            # segundos (30 min)
+# LIMIAR_VIDEO_LONGO=2700             # segundos (45 min)
+# DURACAO_CHUNK=1800                  # segundos (30 min)
+# PAUSA_ENTRE_BLOCOS_SEGUNDOS=15      # pausa entre blocos para evitar 429 (TPM/RPM)
 
-# --- Cadeia reticular de vídeos citados (opcional) ---
+# --- Cadeia reticular de vídeos citados e fios de meada (opcional) ---
 # PROFUNDIDADE_CITACOES_PADRAO=2
+# PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS=120 # pausa entre vídeos novos no fio (segundos)
 
 # --- Retry/backoff nas chamadas ao Gemini (opcional) ---
 # GEMINI_MAX_TENTATIVAS=5
 # GEMINI_BACKOFF_BASE=5.0
+# GEMINI_BACKOFF_BASE_429=15.0        # base de espera em 429 transitório (RPM/TPM)
 # GEMINI_BACKOFF_TETO=120.0
 ```
 
@@ -346,10 +349,11 @@ Em canais que referenciam frequentemente vídeos anteriores (ex.: *Discover AI*)
   ```bash
   uv run python main.py --atualizar-cadeia-citacoes --profundidade-citacoes 3
   ```
-- **Seguir e processar automaticamente vídeos citados do mesmo canal** (retomável; guarda o estado em `<vault>/.fios_meada/` e atualiza as cadeias reticulares no fim):
+- **Seguir e processar automaticamente vídeos citados do mesmo canal** (retomável; guarda o estado em `<vault>/.fios_meada/`, aplica uma pausa configurável entre vídeos novos para evitar `429` e atualiza as cadeias reticulares no fim):
   ```bash
-  uv run python main.py "https://www.youtube.com/watch?v=..." --seguir-fio --profundidade-citacoes 2 --max-videos 5
+  uv run python main.py "https://www.youtube.com/watch?v=..." --seguir-fio --profundidade-citacoes 2 --max-videos 5 --pausa-fio 120
   ```
+  - `--pausa-fio N` (por omissão `PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS=120`, também ajustável na interface Streamlit): aguarda `N` segundos antes de cada novo vídeo do fio após o primeiro processado na sessão (não espera em vídeos já existentes no histórico nem no fim da execução).
 - No menu interativo, estas operações estão disponíveis nas opções **12** (atualizar cadeias) e **13** (seguir fio do mesmo canal).
 
 ---

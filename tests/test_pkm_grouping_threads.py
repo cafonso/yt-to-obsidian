@@ -298,3 +298,62 @@ def test_processar_fio_mesmo_canal_respeita_canal_e_retoma(monkeypatch, tmp_path
         e.target_video_id == "vidOUTR0003" and e.reason == ThreadEdgeReason.CANAL_DIFERENTE
         for e in est2.edges
     )
+
+
+def test_processar_fio_mesmo_canal_faz_pausa_apenas_entre_videos_novos(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import servicos as servicos_mod
+
+    vault = tmp_path / "Vault"
+    (vault / "Videos").mkdir(parents=True)
+
+    # vidSKIP0002 já existe no histórico e deve ser saltado sem provocar pausa
+    servicos_mod.gravar_historico(
+        {"vidSKIP0002": {"titulo": "Já existe", "canal": "ch_tp"}},
+        servicos_mod.resolver_caminho_historico(vault),
+    )
+
+    meta_por_id = {
+        "vidROOT0001": {
+            "canal_id": "ch_tp",
+            "descricao": (
+                "Ver https://www.youtube.com/watch?v=vidSKIP0002 "
+                "e https://www.youtube.com/watch?v=vidNOVO0003"
+            ),
+        },
+        "vidSKIP0002": {"canal_id": "ch_tp", "descricao": ""},
+        "vidNOVO0003": {"canal_id": "ch_tp", "descricao": ""},
+    }
+
+    class FakeExtractor:
+        def obter_metadados(self, url):
+            return meta_por_id[url.split("v=")[-1]]
+
+    processados: list[str] = []
+    pausas: list[float] = []
+
+    def _fake_processar_um_video(url, *args, **kwargs):
+        vid = url.split("v=")[-1]
+        if vid == "vidSKIP0002":
+            return False
+        processados.append(vid)
+        return True
+
+    monkeypatch.setattr(servicos_mod, "processar_um_video", _fake_processar_um_video)
+    writer = SimpleNamespace(vault_path=vault, pasta_videos=vault / "Videos")
+
+    estado = servicos_mod.processar_fio_mesmo_canal(
+        "https://www.youtube.com/watch?v=vidROOT0001",
+        FakeExtractor(),
+        SimpleNamespace(),
+        writer,
+        max_depth=2,
+        vault_path=vault,
+        pausa_entre_videos=120.0,
+        sleep_fn=pausas.append,
+    )
+
+    assert estado.completed is True
+    assert processados == ["vidROOT0001", "vidNOVO0003"]
+    # Apenas 1 pausa: antes de vidNOVO0003 (nem antes da raiz, nem antes do saltado, nem no fim)
+    assert pausas == [120.0]

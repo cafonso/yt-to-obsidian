@@ -386,6 +386,7 @@ def analisar_video_longo(
     dados_video: Dict[str, Any],
     forcar: bool = False,
     sleep_fn: Callable[[float], None] = time.sleep,
+    pausa_entre_blocos: Optional[float] = None,
 ) -> AnaliseVideo:
     """Processa um vídeo longo dividindo-o em blocos (texto ou áudio) e consolidando no final."""
     blocos = dados_video.get("transcricao_blocos") or []
@@ -411,6 +412,15 @@ def analisar_video_longo(
     modo_str = "áudio" if usar_audio else "texto"
     print(f"    🧩 Vídeo longo ({duracao_min} min). A ativar pipeline Map-Reduce ({modo_str}) em {len(segmentos)} blocos...")
 
+    pausa_efetiva = max(
+        0.0,
+        float(
+            pausa_entre_blocos
+            if pausa_entre_blocos is not None
+            else getattr(config, "PAUSA_ENTRE_BLOCOS_SEGUNDOS", 15.0)
+        ),
+    )
+
     segmentos_analisados = []
     try:
         for i, seg in enumerate(segmentos, 1):
@@ -427,7 +437,12 @@ def analisar_video_longo(
                 )
             except Exception:
                 pass
-            sleep_fn(1)
+            if i < len(segmentos) and pausa_efetiva > 0:
+                print(
+                    f"       ⏳ Pausa de {pausa_efetiva:.0f}s antes do bloco {i + 1}/{len(segmentos)}...",
+                    flush=True,
+                )
+                sleep_fn(pausa_efetiva)
     except Exception as e_bloco:
         if isinstance(e_bloco, QuotaExhaustedError):
             e_bloco.contexto = "segmento"

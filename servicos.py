@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
@@ -871,6 +872,8 @@ def processar_fio_mesmo_canal(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
+    pausa_entre_videos: Optional[float] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
     on_progresso: Optional[Callable[[str], None]] = None,
 ) -> ThreadState | None:
     """Segue e processa automaticamente vídeos citados do mesmo canal (retomável).
@@ -890,6 +893,8 @@ def processar_fio_mesmo_canal(
             modo_conferencia=modo_conferencia,
             vault_path=vault_path,
             data_leitura=data_leitura,
+            pausa_entre_videos=pausa_entre_videos,
+            sleep_fn=sleep_fn,
         )
 
 
@@ -905,6 +910,8 @@ def _processar_fio_mesmo_canal_impl(
     modo_conferencia: Optional[str] = None,
     vault_path: Optional[str | Path] = None,
     data_leitura: Optional[str] = None,
+    pausa_entre_videos: Optional[float] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> ThreadState | None:
     root_video_id = extrair_id_youtube(url)
     if not root_video_id:
@@ -965,6 +972,14 @@ def _processar_fio_mesmo_canal_impl(
 
     processados_sessao = 0
     limite = max_videos if (max_videos is None or max_videos > 0) else 0
+    pausa_efetiva = max(
+        0.0,
+        float(
+            pausa_entre_videos
+            if pausa_entre_videos is not None
+            else getattr(config, "PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS", 120.0)
+        ),
+    )
 
     def _process_node(tarefa: ThreadNodeTask) -> None:
         nonlocal processados_sessao
@@ -975,6 +990,17 @@ def _processar_fio_mesmo_canal_impl(
             )
             raise _LimiteSessaoFio()
 
+        forcar_no = forcar and tarefa.depth == 0
+        hist_atual = carregar_historico(caminho_historico)
+        vai_saltar = deve_saltar(tarefa.video_id, hist_atual, forcar_no)
+
+        if processados_sessao > 0 and pausa_efetiva > 0 and not vai_saltar:
+            emitir_progresso(
+                f"    ⏳ Pausa de {pausa_efetiva:.0f}s antes do próximo vídeo do fio "
+                f"({tarefa.video_id}) para evitar limite 429..."
+            )
+            sleep_fn(pausa_efetiva)
+
         url_no = f"https://www.youtube.com/watch?v={tarefa.video_id}"
         emitir_progresso(
             f"\n🕸️ [Fio camada {tarefa.depth}/{prof_max}] A verificar: {url_no}"
@@ -984,7 +1010,7 @@ def _processar_fio_mesmo_canal_impl(
             extrator,
             analyzer,
             writer,
-            forcar=forcar and tarefa.depth == 0,
+            forcar=forcar_no,
             data_leitura=data_leitura,
             modo_conferencia=modo_conferencia,
             vault_path=str(caminho_cofre) if caminho_cofre else None,

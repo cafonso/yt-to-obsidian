@@ -17,6 +17,8 @@ def test_carregar_config_isolado_por_env_e_com_vault(tmp_path: Path):
             "ZOTERO_ATIVADO": "0",
             "PROFUNDIDADE_CITACOES_PADRAO": "4",
             "LIMIAR_VIDEO_LONGO": "invalido",
+            "PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS": "150",
+            "PAUSA_ENTRE_BLOCOS_SEGUNDOS": "-5",
         }
     )
 
@@ -27,6 +29,8 @@ def test_carregar_config_isolado_por_env_e_com_vault(tmp_path: Path):
     assert cfg.zotero_ativado is False
     assert cfg.profundidade_citacoes_padrao == 4
     assert cfg.limiar_video_longo_segundos == 45 * 60
+    assert cfg.pausa_entre_videos_fio_segundos == 150.0
+    assert cfg.pausa_entre_blocos_segundos == 0.0
 
     cfg_b = cfg.com_vault(vault_b)
     assert cfg_b.vault_path == vault_b

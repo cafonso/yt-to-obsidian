@@ -60,14 +60,21 @@ def _parse_int(env: Mapping[str, str], chave: str, default: int, minimo: Optiona
     return max(minimo, valor) if minimo is not None else valor
 
 
-def _parse_float(env: Mapping[str, str], chave: str, default: float) -> float:
+def _parse_float(
+    env: Mapping[str, str],
+    chave: str,
+    default: float,
+    minimo: Optional[float] = None,
+) -> float:
     bruto = env.get(chave)
     if bruto is None or str(bruto).strip() == "":
-        return default
-    try:
-        return float(str(bruto).strip())
-    except ValueError:
-        return default
+        valor = default
+    else:
+        try:
+            valor = float(str(bruto).strip())
+        except ValueError:
+            valor = default
+    return max(minimo, valor) if minimo is not None else valor
 
 
 def _parse_bool_1(env: Mapping[str, str], chave: str, default: str = "1") -> bool:
@@ -130,6 +137,8 @@ class AppSettings:
     bibliotecas_zotero_conhecidas: tuple[BibliotecaZoteroConfig, ...]
 
     profundidade_citacoes_padrao: int
+    pausa_entre_videos_fio_segundos: float
+    pausa_entre_blocos_segundos: float
 
     def com_vault(self, novo_vault: str | Path) -> "AppSettings":
         """Devolve uma nova instância de configuração apontada para outro cofre Obsidian."""
@@ -234,6 +243,12 @@ def carregar_config(
         biblioteca_zotero_padrao=bib_zotero,
         bibliotecas_zotero_conhecidas=(bib_zotero,) if bib_zotero else (),
         profundidade_citacoes_padrao=_parse_int(fonte, "PROFUNDIDADE_CITACOES_PADRAO", 2, minimo=0),
+        pausa_entre_videos_fio_segundos=_parse_float(
+            fonte, "PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS", 120.0, minimo=0.0
+        ),
+        pausa_entre_blocos_segundos=_parse_float(
+            fonte, "PAUSA_ENTRE_BLOCOS_SEGUNDOS", 15.0, minimo=0.0
+        ),
     )
 
 
@@ -299,3 +314,5 @@ BIBLIOTECAS_ZOTERO_CONHECIDAS: list[BibliotecaZoteroConfig] = list(
 )
 
 PROFUNDIDADE_CITACOES_PADRAO = SETTINGS.profundidade_citacoes_padrao
+PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS = SETTINGS.pausa_entre_videos_fio_segundos
+PAUSA_ENTRE_BLOCOS_SEGUNDOS = SETTINGS.pausa_entre_blocos_segundos

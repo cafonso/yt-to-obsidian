@@ -167,7 +167,8 @@ flowchart LR
     SAVE --> RET
 ```
 
-- **Erros transitórios** (`500`, `503`, `504`, `timeout`, `DeadlineExceeded`) acionam *retry* com backoff exponencial, *jitter* configurável e respeito pelo cabeçalho `Retry-After`.
+- **Erros transitórios** (`500`, `503`, `504`, `timeout`, `DeadlineExceeded`) e **limites temporários `429` (RPM/TPM)** acionam *retry* com backoff exponencial (`GEMINI_BACKOFF_BASE_429` para `429`), *jitter* configurável e respeito pelo tempo sugerido pela API (`Retry-After`, `retryDelay`, `Please retry in Xs`).
+- **Quota diária esgotada** (`PerDay`, `RequestsPerDay`, `daily`) ou `429` persistente após esgotar `GEMINI_MAX_TENTATIVAS` levanta `QuotaExhaustedError` imediatamente e aciona o fallback.
 - **Anexos não textuais** (ex.: ficheiro de áudio enviado ao Gemini) não são encaminhados para fornecedores apenas textuais.
 - **Estado retomável (`EstadoPipeline`):** cada vídeo guarda os passos já concluídos (`metadados`, `scout`, `analisar`, `escrever_nota`) e sinaliza execuções degradadas (ex.: síntese global por consolidação local).
 
@@ -221,7 +222,7 @@ sequenceDiagram
 ```
 
 ### 5.2 Sequência de Fios de Meada e Cadeias Reticulares (`servicos.processar_fio_mesmo_canal`)
-Segue automaticamente vídeos citados **do mesmo canal** até `max_depth` camadas, persistindo o estado em `<vault>/.fios_meada/fio_<root_id>.json` após cada nó (retomável entre sessões) e reconstruindo no fim a secção `## 🕸️ Cadeia de Vídeos Citados` nas notas do cofre.
+Segue automaticamente vídeos citados **do mesmo canal** até `max_depth` camadas, persistindo o estado em `<vault>/.fios_meada/fio_<root_id>.json` após cada nó (retomável entre sessões), aplicando uma pausa configurável (`PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS`, `--pausa-fio` ou UI Streamlit) apenas antes de vídeos novos quando já foi processado pelo menos um vídeo na sessão, e reconstruindo no fim a secção `## 🕸️ Cadeia de Vídeos Citados` nas notas do cofre.
 
 ```mermaid
 sequenceDiagram
@@ -348,7 +349,7 @@ Todos os modelos são classes **Pydantic v2** usadas quer para *Structured Outpu
 | `analyzer.py` | `VideoAnalyzer`: orquestra prompts comuns (`INSTRUCOES_EXTRACAO_COMUNS`), análise direta, delegação para Scout/Map-Reduce e pós-processamento com `Canonicalizer`. |
 | `llm_cliente.py` | Retry/backoff, `QuotaExhaustedError` e cadeia de fallback Gemini → Gemini Lite → Groq → DIT.ai. |
 | `conferencias_scout.py` | Preparação de contexto (capítulos ou transcrição em janelas de 30s), execução do Scout e análise individual de palestras. |
-| `map_reduce.py` | Fatiamento de transcrições/áudio em chunks (~30 min, respeitando capítulos), análise por segmento e síntese global com fallback local. |
+| `map_reduce.py` | Fatiamento de transcrições/áudio em chunks (~30 min, respeitando capítulos), análise por segmento com pausa configurável entre blocos (`PAUSA_ENTRE_BLOCOS_SEGUNDOS`) e síntese global com fallback local. |
 | `cache_local.py` | `CacheLocalLLM` (armazenamento JSON indexado por SHA-256) e `GestorEstadoPipeline` (incluindo `listar_estados()` para observabilidade). |
 | `canonicalizer.py` | Resolução determinística de entidades em 3 etapas: normalização → `aliases.yaml` → fuzzy matching (`rapidfuzz`) com *blocking* por último token; auditoria em `decisoes.jsonl` e fila de revisão em `revisao.md`. |
 

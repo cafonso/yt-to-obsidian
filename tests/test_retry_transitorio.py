@@ -133,3 +133,83 @@ def test_analisar_palestra_quota_esgotada_marca_contexto_segmento_e_ordem(tmp_pa
     assert exc_info.value.contexto == "segmento"
     assert exc_info.value.indice == 2
     assert exc_info.value.total == 2
+
+
+def test_chamar_gemini_com_retry_faz_backoff_em_429_temporario():
+    from types import SimpleNamespace
+    from llm_cliente import chamar_gemini_com_retry
+
+    chamadas = 0
+    esperas: list[float] = []
+
+    def _generate_content(**_kwargs):
+        nonlocal chamadas
+        chamadas += 1
+        if chamadas == 1:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: Please retry in 24.5s.")
+        return SimpleNamespace(parsed={"ok": True})
+
+    fake_client = SimpleNamespace(models=SimpleNamespace(generate_content=_generate_content))
+
+    resp = chamar_gemini_com_retry(
+        fake_client,
+        "gemini-teste",
+        ["prompt"],
+        None,
+        max_tentativas=3,
+        sleep_fn=esperas.append,
+    )
+
+    assert resp.parsed == {"ok": True}
+    assert chamadas == 2
+    assert esperas == [24.5]
+
+
+def test_chamar_gemini_com_retry_aborta_imediatamente_em_quota_diaria():
+    from types import SimpleNamespace
+    from llm_cliente import chamar_gemini_com_retry
+
+    esperas: list[float] = []
+
+    def _generate_content(**_kwargs):
+        raise RuntimeError(
+            "429 RESOURCE_EXHAUSTED: Quota exceeded for metric GenerateRequestsPerDayPerProjectPerModel"
+        )
+
+    fake_client = SimpleNamespace(models=SimpleNamespace(generate_content=_generate_content))
+
+    with pytest.raises(QuotaExhaustedError):
+        chamar_gemini_com_retry(
+            fake_client,
+            "gemini-teste",
+            ["prompt"],
+            None,
+            max_tentativas=3,
+            sleep_fn=esperas.append,
+        )
+
+    assert esperas == []
+
+
+def test_chamar_gemini_com_retry_esgota_tentativas_em_429_persistente():
+    from types import SimpleNamespace
+    from llm_cliente import chamar_gemini_com_retry
+
+    esperas: list[float] = []
+
+    def _generate_content(**_kwargs):
+        raise RuntimeError('429 RESOURCE_EXHAUSTED {"retryDelay": "12s"}')
+
+    fake_client = SimpleNamespace(models=SimpleNamespace(generate_content=_generate_content))
+
+    with pytest.raises(QuotaExhaustedError):
+        chamar_gemini_com_retry(
+            fake_client,
+            "gemini-teste",
+            ["prompt"],
+            None,
+            max_tentativas=3,
+            sleep_fn=esperas.append,
+        )
+
+    assert esperas == [12.0, 12.0]

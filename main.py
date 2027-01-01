@@ -445,6 +445,15 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--pausa-fio",
+        type=float,
+        default=None,
+        help=(
+            "Pausa em segundos entre vídeos novos no seguimento de fio "
+            f"(por omissão: {int(config.PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS)}s)"
+        ),
+    )
+    parser.add_argument(
         "--estado-pipeline",
         action="store_true",
         help="Mostra o resumo do estado persistido do pipeline por vídeo (passos, degradados e erros)",
@@ -597,6 +606,7 @@ def main() -> None:
                     forcar=args.forcar,
                     modo_conferencia=modo_conf,
                     vault_path=str(vault_path),
+                    pausa_entre_videos=args.pausa_fio,
                 )
                 if estado_fio is not None:
                     print(

@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 
 import streamlit as st
 
+import config
 import servicos
 from analyzer import QuotaExhaustedError, VideoAnalyzer
 from extrator import YouTubeExtractor, extrair_id_youtube
@@ -53,20 +54,35 @@ with col_fio:
     )
 
 max_videos_fio_raw = 5
+pausa_fio_segundos = int(getattr(config, "PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS", 120))
 profundidade_citacoes = int(st.session_state["cfg_profundidade_citacoes"])
 
 if seguir_fio:
     with st.container(border=True):
-        max_videos_fio_raw = int(
-            st.number_input(
-                "Máximo de vídeos no fio (0 = todos)",
-                min_value=0,
-                max_value=200,
-                value=5,
-                step=1,
-                key="max_videos_fio_input",
+        c_max_fio, c_pausa_fio = st.columns(2)
+        with c_max_fio:
+            max_videos_fio_raw = int(
+                st.number_input(
+                    "Máximo de vídeos no fio (0 = todos)",
+                    min_value=0,
+                    max_value=200,
+                    value=5,
+                    step=1,
+                    key="max_videos_fio_input",
+                )
             )
-        )
+        with c_pausa_fio:
+            pausa_fio_segundos = int(
+                st.number_input(
+                    "Pausa entre vídeos (segundos)",
+                    min_value=0,
+                    max_value=600,
+                    value=int(getattr(config, "PAUSA_ENTRE_VIDEOS_FIO_SEGUNDOS", 120)),
+                    step=15,
+                    key="pausa_fio_segundos_input",
+                    help="Intervalo de espera antes de processar o vídeo seguinte do fio para evitar erros 429.",
+                )
+            )
         st.caption(
             f"Profundidade das citações: `{profundidade_citacoes}` (alterável em **Configuração**)."
         )
@@ -132,6 +148,7 @@ if iniciar:
                             modo_conferencia=modo_conferencia,
                             vault_path=vault_path,
                             data_leitura=data_leitura_iso,
+                            pausa_entre_videos=pausa_fio_segundos,
                         )
                         return bool(estado_fio and estado_fio.visited)
                     return servicos.processar_um_video(

@@ -48,10 +48,15 @@ def test_analisar_video_longo_map_reduce_fluxo_feliz(tmp_path: Path, monkeypatch
                 temas=["Agentes", "Arquitetura"],
             )
 
+    pausas: list[float] = []
+    monkeypatch.setattr("analyzer.time.sleep", pausas.append)
     monkeypatch.setattr(analyzer, "_analisar_segmento", fake_analisar_segmento)
     monkeypatch.setattr(analyzer, "_consolidar_segmentos", fake_consolidar_segmentos)
 
     resultado = analyzer.analisar_video_longo(dados_video)
+
+    assert len(pausas) == 1
+    assert pausas[0] > 0
 
     assert segmentos_vistos == [
         (1, 2, "[00:00:00]"),

@@ -62,6 +62,15 @@ _TOKENS_QUOTA_ESGOTADA = (
     "per day",
 )
 
+_TOKENS_QUOTA_DIARIA = (
+    "perday",
+    "per day",
+    "daily",
+    "requestsperday",
+    "tokensperday",
+    "quota_limit_per_day",
+)
+
 
 def eh_erro_transitorio(exc: Exception, quota_diaria: bool = False) -> bool:
     if quota_diaria:
@@ -71,22 +80,53 @@ def eh_erro_transitorio(exc: Exception, quota_diaria: bool = False) -> bool:
     return any(token in texto for token in _CODIGOS_OU_TOKENS_TRANSITORIOS)
 
 
+def _codigo_http_excecao(exc: Exception) -> str:
+    codigo = (
+        getattr(exc, "code", None)
+        or getattr(exc, "status_code", None)
+        or getattr(getattr(exc, "response", None), "status_code", None)
+    )
+    return str(codigo).strip() if codigo is not None else ""
+
+
+def eh_erro_429(exc: Exception) -> bool:
+    """Devolve True se a exceção corresponder a HTTP 429 / RESOURCE_EXHAUSTED."""
+    if _codigo_http_excecao(exc) == "429":
+        return True
+    erro_lower = str(exc).lower()
+    return any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA)
+
+
+def eh_quota_diaria(exc: Exception) -> bool:
+    """Devolve True se o erro 429 indicar esgotamento de quota diária (sem retry útil)."""
+    erro_lower = str(exc).lower()
+    return any(t in erro_lower for t in _TOKENS_QUOTA_DIARIA)
+
+
 def extrair_retry_after(erro_str: str) -> Optional[float]:
-    """Extrai o valor de `Retry-After` (segundos) da mensagem de erro, se existir."""
-    m = re.search(r'retry[_\- ]?after\s*[:=]\s*"?(\d+(?:\.\d+)?)\s*s?"?', erro_str, re.IGNORECASE)
-    if m:
-        try:
-            return float(m.group(1))
-        except ValueError:
-            return None
+    """Extrai o valor de espera sugerido (segundos) da mensagem de erro, se existir."""
+    padroes = (
+        r'retry[_\- ]?after\s*[:=]\s*"?(\d+(?:\.\d+)?)\s*s?"?',
+        r'retryDelay["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)\s*s?["\']?',
+        r'please\s+retry\s+in\s+(\d+(?:\.\d+)?)\s*s',
+    )
+    for padrao in padroes:
+        m = re.search(padrao, erro_str, re.IGNORECASE)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                continue
     return None
 
 
 def calcular_espera(tentativa: int, erro_str: str) -> float:
-    """Calcula a espera (segundos) para a tentativa N (1-indexed) em erros transitórios."""
+    """Calcula a espera (segundos) para a tentativa N (1-indexed) em erros transitórios ou 429."""
     erro_lower = erro_str.lower()
 
-    if "503" in erro_str or "unavailable" in erro_lower:
+    if "429" in erro_str or "resource_exhausted" in erro_lower:
+        base = config.GEMINI_BACKOFF_BASE_429
+    elif "503" in erro_str or "unavailable" in erro_lower:
         base = config.GEMINI_BACKOFF_BASE_503
     else:
         base = config.GEMINI_BACKOFF_BASE_SEGUNDOS
@@ -136,18 +176,21 @@ def chamar_gemini_com_retry(
             )
         except Exception as e:
             erro_str = str(e)
-            erro_lower = erro_str.lower()
 
-            codigo = (
-                getattr(e, "code", None)
-                or getattr(e, "status_code", None)
-                or getattr(getattr(e, "response", None), "status_code", None)
-            )
-            codigo_str = str(codigo).strip() if codigo is not None else ""
-            if codigo_str == "429" or any(t in erro_lower for t in _TOKENS_QUOTA_ESGOTADA):
-                raise QuotaExhaustedError(
-                    f"Quota da API Gemini esgotada: {erro_str[:200]}"
-                ) from e
+            if eh_erro_429(e):
+                if eh_quota_diaria(e) or tentativa >= max_tentativas:
+                    raise QuotaExhaustedError(
+                        f"Quota da API Gemini esgotada: {erro_str[:200]}"
+                    ) from e
+
+                espera = calcular_espera(tentativa, erro_str)
+                emitir_progresso(
+                    f"    ⚠️ Limite temporário 429 ({erro_str[:60]}...). "
+                    f"A aguardar {espera:.1f}s antes da tentativa {tentativa + 1}/{max_tentativas}...",
+                    nivel=logging.WARNING,
+                )
+                sleep_fn(espera)
+                continue
 
             if not eh_erro_transitorio(e, quota_diaria=False) or tentativa >= max_tentativas:
                 raise
